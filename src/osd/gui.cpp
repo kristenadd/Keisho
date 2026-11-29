@@ -6909,6 +6909,9 @@ void Gui::draw_picker(Config& config)
     for (usize i = 0; i < shown.size(); ++i) {
         PickerEntry& entry  = m_picker_entries[static_cast<usize>(shown[i])];
         const bool   is_sel = static_cast<int>(i) == sel;
+        // While "Hide alternates" has the focus the grid shows none: the
+        // chosen tile keeps its place but not its ring, until Down.
+        const bool   is_focus = is_sel && !m_picker_head_focus;
         const ImVec2 p0(content.x + spots[i].pos.x, content.y + spots[i].pos.y);
         const ImVec2 p1(p0.x + tile_w, p0.y + tile_h);
 
@@ -6965,7 +6968,7 @@ void Gui::draw_picker(Config& config)
         ImGui::PopID();
 
         const float  r       = kit.px(6.0f);
-        grid->AddRectFilled(p0, p1, hovered && !is_sel ? ui::mix(p.card, p.text, 0.06f) : p.card, r);
+        grid->AddRectFilled(p0, p1, hovered && !is_focus ? ui::mix(p.card, p.text, 0.06f) : p.card, r);
         const bool   has_art = entry.art_state == PickerEntry::Art::Loaded && !entry.art.empty()
                             && m_picker_backend != nullptr;
         const float  cap_fs  = kit.small() * 0.82f;
@@ -6974,14 +6977,14 @@ void Gui::draw_picker(Config& config)
         const ImVec2 a0(p0.x + art_pad, p0.y + art_pad);
         const ImVec2 a1(p1.x - art_pad, p1.y - tile_cap_h);
         if (has_art) {
-            draw_entry_art(grid, entry, m_picker_backend, is_sel, m_picker_art_index, a0, a1, kit.px(4.0f));
+            draw_entry_art(grid, entry, m_picker_backend, is_focus, m_picker_art_index, a0, a1, kit.px(4.0f));
             grid->PushClipRect(ImVec2(p0.x, a1.y), p1, true);
             const std::string cap_title = kit.fitted(entry.title, tile_w - kit.px(10.0f));
             const ImVec2      tsz = ImGui::GetFont()->CalcTextSizeA(cap_fs, FLT_MAX, 0.0f, cap_title.c_str());
             grid->AddText(ImGui::GetFont(), cap_fs,
                           ImVec2(std::floor(p0.x + (tile_w - tsz.x) * 0.5f),
                                  std::floor(a1.y + (tile_cap_h - tsz.y) * 0.5f)),
-                          is_sel ? p.text : p.muted, cap_title.c_str());
+                          is_focus ? p.text : p.muted, cap_title.c_str());
             grid->PopClipRect();
         } else {
             // No picture: the title large in the art's place, faintly.
@@ -6992,10 +6995,10 @@ void Gui::draw_picker(Config& config)
             grid->PopClipRect();
             grid->PushClipRect(ImVec2(p0.x, p0.y + art_h), p1, true);
             grid->AddText(ImGui::GetFont(), kit.small(), ImVec2(p0.x + kit.px(8.0f), p0.y + art_h + kit.px(6.0f)),
-                          is_sel ? p.text : p.muted, entry.title.c_str(), nullptr, tile_w - kit.px(16.0f));
+                          is_focus ? p.text : p.muted, entry.title.c_str(), nullptr, tile_w - kit.px(16.0f));
             grid->PopClipRect();
         }
-        if (is_sel) {
+        if (is_focus) {
             kit.focus_ring(grid, p0, p1, r);
         } else {
             grid->AddRect(p0, p1, p.edge, r, 0, kit.stroke());
