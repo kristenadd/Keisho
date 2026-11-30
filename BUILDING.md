@@ -268,10 +268,14 @@ the same tree with CMake's iOS support. What differs from macOS:
 - **Every dependency is built from `3rdparty/`.** Homebrew's libraries are
   macOS builds and are ignored. libcurl is left out, so the game list runs
   without downloaded artwork.
-- **A game controller is required** (any MFi, Xbox, PlayStation or Switch pad
-  iOS supports). There are no on-screen game controls.
+- **On-screen controls, or a game controller.** As on Android, a multi-touch
+  gamepad laid out for each cabinet (steering and pedals, twin sticks, light
+  gun, buttons) is drawn over the game while no controller is connected; any
+  MFi, Xbox, PlayStation or Switch pad iOS supports hides it. *Settings > Input
+  > On-screen gamepad* turns it always on or off and sets its opacity and size.
 - **Touch runs the menus, and nothing is typed.** Tap a game to select it and
-  tap again to play; tap the screen during a game to open the settings, whose
+  tap again to play. During a game the on-screen gamepad's *SETTINGS* button
+  opens the settings; with the gamepad hidden, a tap anywhere does. Their
   footer has *Resume* and *Game list* buttons. Settings and lists scroll by
   dragging. The on-screen keyboard is never raised: the game list has no search
   box there, and fields are shown rather than edited.

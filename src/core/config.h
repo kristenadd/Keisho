@@ -25,6 +25,19 @@
 #include <unordered_set>
 #include <vector>
 
+#if defined(__APPLE__)
+#  include <TargetConditionals.h>
+#endif
+
+/// A phone or tablet whose screen is the controller: Android, and iPhone/iPad
+/// (not Vision Pro, which has no touch screen). These show the on-screen
+/// gamepad automatically when no physical controller is connected.
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE && !TARGET_OS_VISION)
+#  define SM2_TOUCH_SCREEN_PLATFORM 1
+#else
+#  define SM2_TOUCH_SCREEN_PLATFORM 0
+#endif
+
 namespace sm2 {
 
 /// How the finished native frame is magnified to the window at the present
@@ -343,7 +356,7 @@ struct Config {
 
     /// On-screen virtual touch gamepad visibility.
     enum class VirtualGamepadMode : u32 { Auto, On, Off };
-#if defined(__ANDROID__)
+#if SM2_TOUCH_SCREEN_PLATFORM
     VirtualGamepadMode virtual_gamepad = VirtualGamepadMode::Auto;
 #else
     VirtualGamepadMode virtual_gamepad = VirtualGamepadMode::Off;

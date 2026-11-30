@@ -182,14 +182,14 @@ void trigger_axis_role(Input* input, const Config::PadLayout& layout,
 
 bool TouchGamepad::is_active(const Config& config, const Input& input)
 {
-#if !defined(__ANDROID__)
+#if !SM2_TOUCH_SCREEN_PLATFORM
     static_cast<void>(input);
 #endif
     switch (config.virtual_gamepad) {
         case Config::VirtualGamepadMode::On:   return true;
         case Config::VirtualGamepadMode::Off:  return false;
         case Config::VirtualGamepadMode::Auto:
-#if defined(__ANDROID__)
+#if SM2_TOUCH_SCREEN_PLATFORM
             return !input.has_controller();
 #else
             return false;
@@ -275,7 +275,7 @@ std::vector<TouchGamepad::Widget> TouchGamepad::build_raw_layout(
     float inset_t = 0.0f;
     float inset_r = 0.0f;
     float inset_b = 0.0f;
-#if defined(__ANDROID__)
+#if SM2_TOUCH_SCREEN_PLATFORM
     if (window != nullptr) {
         SDL_Rect safe{};
         int      win_w = 0;
@@ -293,8 +293,13 @@ std::vector<TouchGamepad::Widget> TouchGamepad::build_raw_layout(
     const float safe_left   = std::max({inset_l + 14.0f * hu, 34.0f * hu, w * 0.032f});
     const float safe_right  = std::max({inset_r + 14.0f * hu, 34.0f * hu, w * 0.032f});
     const float safe_top    = std::max({inset_t + 12.0f * hu, 22.0f * hu, h * 0.030f});
+#  if defined(__ANDROID__)
     // Stay clear of Android gesture/nav bars even when immersive mode reports zero insets.
     const float safe_bottom = std::max({inset_b + 20.0f * hu, 72.0f * hu, h * 0.095f});
+#  else
+    // iOS reports the home indicator in the safe area, so the inset is enough.
+    const float safe_bottom = std::max({inset_b + 20.0f * hu, 34.0f * hu, h * 0.032f});
+#  endif
 #else
     (void)window;
     const float safe_left   = std::max(inset_l + 34.0f * hu, w * 0.032f);

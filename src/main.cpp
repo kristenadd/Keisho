@@ -2970,8 +2970,13 @@ int main(int argc, char** argv)
                         }
                         break;
                     case SDL_EVENT_FINGER_DOWN:
+                        // A tap on the game opens the settings, unless the
+                        // on-screen gamepad is up: it has its own SETTINGS
+                        // button, and a thumb that misses a control must not
+                        // pause the game.
                         touch_began_in_game = gui.touch_ui() && machine_any != nullptr && !gui.visible()
-                                           && !gui.picker_active() && !gui.load_error_open();
+                                           && !gui.picker_active() && !gui.load_error_open()
+                                           && !touch_pad_active;
                         input.handle_event(event);
                         break;
                     case SDL_EVENT_FINGER_UP:
