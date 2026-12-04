@@ -271,7 +271,7 @@ public:
         std::string name;   ///< MAME short name: launch key + cache key.
         std::string title;
         std::string system; ///< "Model 1", "Model 2" or "Model 3": the list groups by it
-        std::string parent; ///< the set this is a clone of; empty for a parent
+        std::string parent; ///< the set this is a clone of; empty for a parent or a distinct release
         std::string year;
         std::string manufacturer;
         std::string description;

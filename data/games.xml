@@ -10,7 +10,7 @@
   ======
 
   <game name= parent= board= preliminary= start1= protection= key=
-        gearbox= drive_board= drive_protocol=>
+        gearbox= drive_board= drive_protocol= distinct=>
     <title/> <version/> <manufacturer/> <year/>
     <inputs> <input type="..."/> ... </inputs>
     <analog>
@@ -135,6 +135,11 @@
   `shift_buttons="true"` marks a title that shifts with two momentary buttons,
   Shift Up on IN1 0x10 and Shift Down on IN1 0x20, rather than the 0x70 gate
   (Indy 500, Manx TT and family).
+
+  `distinct="true"` marks a clone that was released as a game of its own, not
+  another revision or region of its parent (Daytona USA 2 Power Edition), so
+  the picker's "Hide alternates" still lists it. A clone of it does not inherit
+  this.
 
   `hud_spread="L,R,layers"` spreads the HUD in widescreen: a 3D HUD object
   wholly left of screen column L moves to the left edge, wholly right of R to
@@ -7566,7 +7571,7 @@
     </roms>
   </game>
 
-  <game name="dayto2pe" parent="daytona2" board="model3" protection="315-5881" key="0x29222cc4" gearbox="true" vr_buttons="in1:0x01,in1:0x02,in1:0x04,in1:0x08">
+  <game name="dayto2pe" parent="daytona2" distinct="true" board="model3" protection="315-5881" key="0x29222cc4" gearbox="true" vr_buttons="in1:0x01,in1:0x02,in1:0x04,in1:0x08">
     <title>Daytona USA 2 - Power Edition</title>
     <version>Japan</version>
     <manufacturer>Sega</manufacturer>

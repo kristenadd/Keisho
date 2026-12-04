@@ -2433,8 +2433,10 @@ int main(int argc, char** argv)
                     osd::Gui::PickerEntry entry;
                     entry.name   = stem;
                     entry.title  = match->title;
-                    // Empty when `stem` is itself a parent (matched through a clone).
-                    entry.parent = match->name == stem ? match->parent : std::string();
+                    // Empty when `stem` is itself a parent (matched through a clone),
+                    // and for a clone released as a game of its own, which "Hide
+                    // alternates" keeps.
+                    entry.parent = match->name == stem && !match->distinct ? match->parent : std::string();
                     entry.system = system_label(bucket);
                     if (const auto cover_it = local_covers.find(stem); cover_it != local_covers.end()) {
                         entry.local_art_paths.push_back(cover_it->second);

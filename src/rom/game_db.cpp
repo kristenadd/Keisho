@@ -693,6 +693,7 @@ bool GameDatabase::load(const std::string& path)
         }
 
         if (!attribute_bool(game_node, "gearbox", false, &game.gearbox, context.c_str())
+            || !attribute_bool(game_node, "distinct", false, &game.distinct, context.c_str())
             || !attribute_bool(game_node, "shift_buttons", false, &game.shift_buttons,
                                context.c_str())
             || !attribute_bool(game_node, "drive_board", false, &game.drive_board,

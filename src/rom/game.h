@@ -428,6 +428,11 @@ struct GameSpec {
     /// Sega Rally's and Daytona's do through MAME's daytona_gearbox_r.
     bool gearbox = false;
 
+    /// True for a clone that shipped as a game of its own rather than as
+    /// another revision or region of its parent (Daytona USA 2 Power Edition),
+    /// so the picker's "Hide alternates" keeps it. Not inherited.
+    bool distinct = false;
+
     /// Gate position a paddle shifter starts in, 0 = neutral and 1..4 the gears.
     u32 start_gear = 1;
 
