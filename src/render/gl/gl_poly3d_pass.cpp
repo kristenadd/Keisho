@@ -573,6 +573,9 @@ void Poly3DPass::draw_depth_ordered()
     Enable(GL_DEPTH_TEST);
     DepthFunc(GL_LESS);
     DepthMask(GL_TRUE);
+    // Every fragment but the blended pass's has alpha 1, so the over blend is
+    // a plain write: off, which lets the Mali GPU kill hidden fragments early.
+    Disable(GL_BLEND);
 
     usize index = 0;
     if (index < count && batches[index].early) {
@@ -603,6 +606,7 @@ void Poly3DPass::draw_depth_ordered()
 
     if (index < count) {
         // Blended: over whatever won the pixel, tested against its place.
+        Enable(GL_BLEND);
         UseProgram(m_polygon_program);
         DepthFunc(GL_LESS);
         DepthMask(GL_FALSE);
