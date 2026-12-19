@@ -230,7 +230,16 @@ TriangulatedFrame triangulate(const hw::Model2MachineBase* machine,
             continue;
         }
 
+#ifdef SM2_ARCADE1UP
+        // One program for every opaque run, so batches split only on the
+        // scissor. Alternating early/late runs cost the cabinet's Mali driver
+        // ~400 draws and ~170 program switches a frame in Daytona USA, each
+        // revalidating every binding on the CPU. The late-test program draws a
+        // non-discarding polygon identically.
+        const bool can_early = false;
+#else
         const bool can_early = (params.flags & (kFlagChecker | kFlagTranslucent)) == 0;
+#endif
 
         // A new batch starts on a scissor or can_early change, so batches stay
         // in list order for the order-based fill mask.
