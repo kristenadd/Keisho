@@ -33,6 +33,9 @@
 #include "hw/model2_video.h"
 #include "hw/sega_315_5838_comp.h"
 #include "hw/sega_315_5881_crypt.h"
+#ifdef SM2_ARCADE1UP
+#include "hw/sound_link.h"
+#endif
 #include "rom/game.h"
 #include "rom/rom_set.h"
 
@@ -402,6 +405,10 @@ private:
     M2Comm          m_comm;
     Model2Sound     m_sound;
     I8251           m_uart;
+#ifdef SM2_ARCADE1UP
+    /// The serial line to the sound board, which runs on its own core here.
+    SoundLink m_sound_link;
+#endif
     Sega3155881Crypt m_crypt;
     Sega3155838Comp  m_doa_comp;
 

@@ -271,8 +271,17 @@ bool Model2Original::init(const rom::GameSpec& game, rom::RomSet roms)
     if (const auto it = kSoundGain.find(game.name); it != kSoundGain.end()) {
         m_m1audio.set_gain(it->second);
     }
+#ifdef SM2_ARCADE1UP
+    m_sound_link.configure([this](u32 cycles) { m_m1audio.run(cycles); },
+                           [this](u8 value) { m_m1audio.write_txd(value); },
+                           [this](u8 value) { m_uart.write_rxd(value); }, kVerticalTotal);
+    m_uart.set_tx_handler([this](u8 value) { m_sound_link.send(value); });
+    m_m1audio.set_rxd_handler([this](u8 value) { m_sound_link.reply(value); });
+    m_sound_link.set_threaded(true);
+#else
     m_uart.set_tx_handler([this](u8 value) { m_m1audio.write_txd(value); });
     m_m1audio.set_rxd_handler([this](u8 value) { m_uart.write_rxd(value); });
+#endif
     m_uart.set_ready_handler([this] { sound_ready_w(); });
 
     SM2_INFO("model2o: %s board, %s", rom::board_name(game.board), game.title.c_str());
@@ -411,7 +420,11 @@ void Model2Original::run_frame()
         // The sound board shares only the serial line, so a scanline is fine enough.
         {
             CoreScope scope(m_core_profile, m_core_profile.sound_ns);
+#ifdef SM2_ARCADE1UP
+            m_sound_link.end_line(static_cast<u32>(m_cycles - line_start));
+#else
             m_m1audio.run(static_cast<u32>(m_cycles - line_start));
+#endif
         }
 
         // TxRDY and RxRDY are levels: the program enables the transmitter before
@@ -423,6 +436,9 @@ void Model2Original::run_frame()
         }
     }
 
+#ifdef SM2_ARCADE1UP
+    m_sound_link.end_frame();
+#endif
     m_frame_start += kCyclesPerFrame;
     ++m_frames;
     m_in_frame = false;

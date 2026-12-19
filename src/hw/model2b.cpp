@@ -466,8 +466,17 @@ bool Model2B::init(const rom::GameSpec& game, rom::RomSet roms)
     m_sound.attach(m_roms.region("audiocpu"), m_roms.region("samples"));
     m_sound.configure_balance(m_game.name);
     m_sound.configure_madrs_mirror(m_game.name);
+#ifdef SM2_ARCADE1UP
+    m_sound_link.configure([this](u32 cycles) { m_sound.run(cycles); },
+                           [this](u8 value) { m_sound.midi_in(value); },
+                           [this](u8 value) { m_uart.write_rxd(value); }, kVerticalTotal);
+    m_uart.set_tx_handler([this](u8 value) { m_sound_link.send(value); });
+    m_sound.set_midi_out_handler([this](u8 value) { m_sound_link.reply(value); });
+    m_sound_link.set_threaded(true);
+#else
     m_uart.set_tx_handler([this](u8 value) { m_sound.midi_in(value); });
     m_sound.set_midi_out_handler([this](u8 value) { m_uart.write_rxd(value); });
+#endif
     m_uart.set_ready_handler([this] { sound_ready_w(); });
 
     // Host-side FIFO flow control: halt/release the i960 on FIFO events.
@@ -635,7 +644,11 @@ void Model2B::run_frame()
         const u32 line_cycles = static_cast<u32>(m_cycles - line_start);
         {
             CoreScope scope(m_core_profile, m_core_profile.sound_ns);
+#ifdef SM2_ARCADE1UP
+            m_sound_link.end_line(line_cycles);
+#else
             m_sound.run(line_cycles);
+#endif
         }
         sound_ready_w();
 
@@ -644,6 +657,9 @@ void Model2B::run_frame()
         }
     }
 
+#ifdef SM2_ARCADE1UP
+    m_sound_link.end_frame();
+#endif
     m_frame_start += kCyclesPerFrame;
     ++m_frames;
     m_in_frame = false;

@@ -31,6 +31,9 @@
 #include "hw/model2_video.h"
 #include "hw/sega_315_5838_comp.h"
 #include "hw/sega_315_5881_crypt.h"
+#ifdef SM2_ARCADE1UP
+#include "hw/sound_link.h"
+#endif
 #include "rom/game.h"
 #include "rom/rom_set.h"
 
@@ -375,6 +378,10 @@ private:
 
     /// The uPD71051 that carries sound commands to the sound board.
     I8251           m_uart;
+#ifdef SM2_ARCADE1UP
+    /// The serial line to the sound board, which runs on its own core here.
+    SoundLink m_sound_link;
+#endif
 
     /// The DOA boot-check protection chip. Always constructed, but only mapped
     /// when `m_game.protection` asks for it.

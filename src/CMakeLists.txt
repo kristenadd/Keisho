@@ -320,6 +320,12 @@ target_link_libraries(sm2_hw
         sm2_warnings
         sm2_miniz
 )
+if(SM2_ARCADE1UP)
+    # The Model 2 sound board's own thread (see hw/sound_link.h).
+    find_package(Threads REQUIRED)
+    target_sources(sm2_hw PRIVATE hw/sound_link.cpp)
+    target_link_libraries(sm2_hw PUBLIC Threads::Threads)
+endif()
 
 # ---------------------------------------------------------------------------
 # sm2_hw_model3 — the Sega Model 3 machine, its chips and its sound board

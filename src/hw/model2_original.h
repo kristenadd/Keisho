@@ -30,6 +30,9 @@
 #include "hw/model1io.h"
 #include "hw/model2_machine_base.h"
 #include "hw/model2_video.h"
+#ifdef SM2_ARCADE1UP
+#include "hw/sound_link.h"
+#endif
 #include "rom/game.h"
 #include "rom/rom_set.h"
 
@@ -355,6 +358,10 @@ private:
     /// The handshake is required: the program waits for TxRDY before proceeding.
     I8251   m_uart;
     M1Audio m_m1audio;
+#ifdef SM2_ARCADE1UP
+    /// The serial line to the sound board, which runs on its own core here.
+    SoundLink m_sound_link;
+#endif
 
     // -- memory ------------------------------------------------------------
 
