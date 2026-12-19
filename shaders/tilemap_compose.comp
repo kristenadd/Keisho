@@ -42,7 +42,13 @@
 //   The scroll signs (horizontal negated and vertical as-is in plain mode, the
 //   reverse in split modes) follow segaic24.cpp's draw_split() comment.
 
+// 8x8 under GL: Mali's GLES drivers cap a register-heavy shader below 256
+// invocations and refuse to link it. Nothing here depends on the size.
+#ifdef SM2_TARGET_GL
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#else
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+#endif
 
 // ---------------------------------------------------------------------------
 // Machine memory, read raw -- no host-side decode.
@@ -483,7 +489,11 @@ void compositeLayers(uint dx, uint dy, out uint below, out uint above)
             return;
         }
         if (layer >= 2u || (opaqueTexel && category == 0u)) {
-            below = layer >= 2u ? markBackdrop(uPens[pen]) : uPens[pen];
+            // Through a local: Mali's GLES driver (r20) rejects a readonly
+            // buffer element passed straight to a function ("discards
+            // 'readonly' access qualifier").
+            const uint colour = uPens[pen];
+            below = layer >= 2u ? markBackdrop(colour) : colour;
             return;
         }
     }
@@ -505,7 +515,11 @@ void compositeMasked(uint dx, uint dy, uint mask, out uint below, out uint above
             return;
         }
         if (layer >= 2u || (opaqueTexel && category == 0u)) {
-            below = layer >= 2u ? markBackdrop(uPens[pen]) : uPens[pen];
+            // Through a local: Mali's GLES driver (r20) rejects a readonly
+            // buffer element passed straight to a function ("discards
+            // 'readonly' access qualifier").
+            const uint colour = uPens[pen];
+            below = layer >= 2u ? markBackdrop(colour) : colour;
             return;
         }
     }

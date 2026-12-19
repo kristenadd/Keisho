@@ -248,8 +248,8 @@ void Poly3DPass::decode_textures()
     BindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_sheets_buffer.handle);
     BindImageTexture(1, m_decoded_texture, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA8UI);
 
-    const u32 groups_x = (kDecodedWidth + 15) / 16;
-    const u32 groups_y = (kDecodedHeight + 15) / 16;
+    const u32 groups_x = (kDecodedWidth + 7) / 8;
+    const u32 groups_y = (kDecodedHeight + 7) / 8;
     DispatchCompute(groups_x, groups_y, 2);
 
     // The polygon pass samples this image next.
