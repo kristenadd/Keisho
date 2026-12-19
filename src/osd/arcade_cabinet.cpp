@@ -21,12 +21,10 @@
 #include <algorithm>
 #include <chrono>
 
-#if defined(__ANDROID__)
 #include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
-#endif
 
 namespace sm2::osd {
 
@@ -45,9 +43,6 @@ constexpr int kPedalMinTravel = 60;
 
 std::unique_ptr<ArcadeCabinet> ArcadeCabinet::open()
 {
-#if !defined(__ANDROID__)
-    return nullptr;  // only Android cabinets have these devices
-#else
     const int analog = ::open(kAnalogDevice, O_RDONLY | O_CLOEXEC);
     if (analog < 0) {
         return nullptr;  // not that cabinet: by far the usual case
@@ -60,7 +55,6 @@ std::unique_ptr<ArcadeCabinet> ArcadeCabinet::open()
     SM2_INFO("cabinet: wheel and pedals on %s%s drive player 1", kAnalogDevice,
              buttons >= 0 ? ", buttons on /dev/umidokey," : "");
     return std::unique_ptr<ArcadeCabinet>(new ArcadeCabinet(analog, buttons));
-#endif
 }
 
 ArcadeCabinet::ArcadeCabinet(int analog_fd, int button_fd)
@@ -75,15 +69,12 @@ ArcadeCabinet::~ArcadeCabinet()
     if (m_thread.joinable()) {
         m_thread.join();
     }
-#if defined(__ANDROID__)
     if (m_analog_fd >= 0) ::close(m_analog_fd);
     if (m_button_fd >= 0) ::close(m_button_fd);
-#endif
 }
 
 void ArcadeCabinet::run()
 {
-#if defined(__ANDROID__)
     // The drivers may report readable at all times (the vendor's own apps poll
     // them every few ms), so poll() only bounds a blocking read and the sleep
     // paces the loop. A frame is ~17 ms; 4 ms keeps every frame fresh.
@@ -123,7 +114,6 @@ void ArcadeCabinet::run()
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
-#endif
 }
 
 float ArcadeCabinet::pedal(int raw, int floor)
