@@ -42,7 +42,9 @@ android {
                           "-DSM2_BUILD_OPENGL_ES=ON",
                           "-DSM2_BUILD_VULKAN=ON",
                           "-DSM2_BUILD_TESTS=OFF"
-                abiFilters 'arm64-v8a'
+                // -PkeishoAbis=armeabi-v7a (or a comma list) for 32-bit-only
+                // devices, which get the interpreters: the JITs are 64-bit hosts.
+                abiFilters(*(project.findProperty('keishoAbis') ?: 'arm64-v8a').toString().split(',')*.trim())
             }
         }
     }
