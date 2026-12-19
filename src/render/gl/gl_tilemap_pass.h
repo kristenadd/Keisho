@@ -87,6 +87,14 @@ private:
 
     u32 m_below_texture = 0;
     u32 m_above_texture = 0;
+#ifdef SM2_ARCADE1UP
+    /// With a machine whose 3D is a frame late (pipelined_3d), compose into
+    /// m_below/above_texture and draw these, last frame's: the pair swaps at
+    /// each compose.
+    u32  m_below_shown = 0;
+    u32  m_above_shown = 0;
+    bool m_delayed     = false;
+#endif
 
     // One program serves both draws; GL sets blend state at draw time.
     u32 m_program  = 0;

@@ -192,8 +192,14 @@ bool Model2Original::init(const rom::GameSpec& game, rom::RomSet roms)
 
     m_rom_polygons = m_roms.region("polygons");
     m_rom_textures = m_roms.region("textures");
+#ifdef SM2_ARCADE1UP
+    m_geo_snapshot.assign(m_buffer_ram.size(), 0);
+    m_geometry.attach(as_words(m_rom_polygons), as_halfwords(m_rom_textures),
+                      m_geo_snapshot);
+#else
     m_geometry.attach(as_words(m_rom_polygons), as_halfwords(m_rom_textures),
                       m_buffer_ram);
+#endif
 
     // The I/O board firmware is a device set (model1io.zip) in its own region.
     if (!m_roms.has("ioboard")) {
@@ -320,8 +326,12 @@ void Model2Original::reset()
 
     m_video.reset();
     m_copro.reset();
+    geo_wait();
     m_geometry.reset();
     m_render_list.clear();
+#ifdef SM2_ARCADE1UP
+    m_render_shown.clear();
+#endif
 
     m_copro_debt    = 0;
     m_in_copro_sync = false;
@@ -517,9 +527,16 @@ void Model2Original::on_vblank_start()
     // Bit 0 of the video control register selects 30 Hz geometry; odd frames
     // show the previous result again.
     if ((m_videocontrol & 1) == 0 || (m_frames & 1) == 0) {
+        geo_wait();
         m_geometry.set_read_start_address(m_geo_read_start_address);
         m_geometry.set_crtc_offsets(m_video.crtc_x_offset(), m_video.crtc_y_offset());
+#ifdef SM2_ARCADE1UP
+        std::swap(m_render_shown, m_render_list);
+        std::copy(m_buffer_ram.begin(), m_buffer_ram.end(), m_geo_snapshot.begin());
+        m_geo_worker.launch([this] { m_geometry.run(&m_render_list); });
+#else
         m_geometry.run(&m_render_list);
+#endif
     }
 
     raise_interrupt(1u << 0);
@@ -872,6 +889,7 @@ u32 Model2Original::register_read(u32 address, u32 width)
     }
 
     if (address >= kPolygonCount && address < kPolygonCount + 0x200000) {
+        geo_wait();
         return m_geometry.polygon_count();
     }
 
@@ -1081,6 +1099,7 @@ void Model2Original::register_write(u32 address, u32 value, u32 width)
     }
 
     if (address >= kZClip && address < kZClip + 4) {
+        geo_wait();
         m_geometry.set_z_clip(static_cast<u8>(value));
         return;
     }
@@ -1624,6 +1643,7 @@ void Model2Original::serialize(Archive& ar)
     m_cpu.serialize(ar);
     m_copro.serialize(ar);
     m_video.serialize(ar);
+    geo_wait();
     m_geometry.serialize(ar);
     // Only the I/O board wired for this title carries state.
     if (m_uses_advanced_io) {
@@ -1996,6 +2016,7 @@ void Model2Original::update_sky()
 
 void Model2Original::set_widescreen(u32 columns)
 {
+    geo_wait();
     m_geometry.set_widescreen(columns);
     m_widescreen_columns = columns;
     if (columns == 0) {

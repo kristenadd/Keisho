@@ -86,6 +86,11 @@ public:
     /// True when this frame's tile layers carry something drawn over them on the
     /// CPU (Model1's above-HUD objects), so the GPU tilemap path cannot stand in.
     [[nodiscard]] virtual bool needs_cpu_tilemap() const { return false; }
+#ifdef SM2_ARCADE1UP
+    /// render_list() is the previous vblank's, so the renderer shows the 2D
+    /// one frame late to match (TilemapPass).
+    [[nodiscard]] virtual bool pipelined_3d() const { return false; }
+#endif
 
     /// Draw the scenery to the edge of the course, where a game supports it.
     virtual void set_draw_distance(bool /*extended*/) {}

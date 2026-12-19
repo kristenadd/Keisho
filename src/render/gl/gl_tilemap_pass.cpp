@@ -25,6 +25,7 @@
 #include "shaders/tilemap_composite_frag_glsl.h"
 
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace sm2::render::gl {
@@ -64,6 +65,15 @@ void TilemapPass::shutdown()
         DeleteTextures(1, &m_above_texture);
         m_above_texture = 0;
     }
+#ifdef SM2_ARCADE1UP
+    for (u32* texture : {&m_below_shown, &m_above_shown}) {
+        if (*texture != 0) {
+            DeleteTextures(1, texture);
+            *texture = 0;
+        }
+    }
+    m_delayed = false;
+#endif
     if (m_program != 0) {
         DeleteProgram(m_program);
         m_program = 0;
@@ -116,6 +126,24 @@ bool TilemapPass::create_textures()
     TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
+#ifdef SM2_ARCADE1UP
+    // Transparent until the first composed frame swaps in.
+    const std::vector<u32> clear(static_cast<usize>(width()) * kSourceHeight, 0);
+    for (u32* texture : {&m_below_shown, &m_above_shown}) {
+        GenTextures(1, texture);
+        BindTexture(GL_TEXTURE_2D, *texture);
+        TexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, static_cast<GLsizei>(width()),
+                    static_cast<GLsizei>(kSourceHeight));
+        TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width()),
+                     static_cast<GLsizei>(kSourceHeight), GL_RGBA, GL_UNSIGNED_BYTE,
+                     clear.data());
+    }
+    if (m_below_shown == 0 || m_above_shown == 0) {
+        return false;
+    }
+#endif
     return m_below_texture != 0 && m_above_texture != 0;
 }
 
@@ -210,6 +238,9 @@ void TilemapPass::upload_surface_from_buffer(u32 texture, u32 buffer_handle)
 
 void TilemapPass::upload(std::span<const u32> below, std::span<const u32> above)
 {
+#ifdef SM2_ARCADE1UP
+    m_delayed = false;
+#endif
     upload_surface_to_texture(m_below_texture, below);
     upload_surface_to_texture(m_above_texture, above);
 
@@ -227,9 +258,25 @@ void TilemapPass::dispatch_compose(const hw::Model2MachineBase& machine,
                             || m_window_mask_a_hidden != video.window_mask_a_hidden();
     const bool char_changed  = m_char_generation != machine.char_generation();
     const bool table_changed = m_table_generation != machine.table_generation();
+#ifdef SM2_ARCADE1UP
+    m_delayed = machine.pipelined_3d();
+    if (m_delayed) {
+        std::swap(m_below_texture, m_below_shown);
+        std::swap(m_above_texture, m_above_shown);
+    }
+    if (!tile_changed && !char_changed && !table_changed && m_composed_wide == m_wide_below) {
+        if (m_delayed) {
+            // The staging buffers still hold this frame's layers.
+            upload_surface_from_buffer(m_below_texture, m_below_staging.handle);
+            upload_surface_from_buffer(m_above_texture, m_above_staging.handle);
+        }
+        return;
+    }
+#else
     if (!tile_changed && !char_changed && !table_changed && m_composed_wide == m_wide_below) {
         return;
     }
+#endif
     if (m_columns != 0 && tile_changed) {
         m_panorama_state = m_panorama.update(machine.tile_ram());
     }
@@ -362,12 +409,21 @@ void TilemapPass::draw_fullscreen(u32 texture, u32 mode, bool blend, u32 backgro
 
 void TilemapPass::draw_below(u32 background_rgba)
 {
+#ifdef SM2_ARCADE1UP
+    draw_fullscreen(m_delayed ? m_below_shown : m_below_texture, kModeResolveOverBackground, false,
+                    background_rgba);
+#else
     draw_fullscreen(m_below_texture, kModeResolveOverBackground, false, background_rgba);
+#endif
 }
 
 void TilemapPass::draw_above()
 {
+#ifdef SM2_ARCADE1UP
+    draw_fullscreen(m_delayed ? m_above_shown : m_above_texture, kModeBlendOver, true, 0);
+#else
     draw_fullscreen(m_above_texture, kModeBlendOver, true, 0);
+#endif
 }
 
 }  // namespace sm2::render::gl

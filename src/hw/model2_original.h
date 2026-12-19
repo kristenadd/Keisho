@@ -31,6 +31,7 @@
 #include "hw/model2_machine_base.h"
 #include "hw/model2_video.h"
 #ifdef SM2_ARCADE1UP
+#include "hw/geo_worker.h"
 #include "hw/sound_link.h"
 #endif
 #include "rom/game.h"
@@ -116,8 +117,8 @@ public:
     [[nodiscard]] CoproTgp& copro() { return m_copro; }
     [[nodiscard]] const CoproTgp& copro() const { return m_copro; }
 
-    [[nodiscard]] Geometrizer& geometry() { return m_geometry; }
-    [[nodiscard]] const Geometrizer& geometry() const { return m_geometry; }
+    [[nodiscard]] Geometrizer& geometry() { geo_wait(); return m_geometry; }
+    [[nodiscard]] const Geometrizer& geometry() const { geo_wait(); return m_geometry; }
 
     /// The I/O board, for reporting whether its Z80 is executing sensibly.
     [[nodiscard]] Model1io& ioboard() { return m_ioboard; }
@@ -161,7 +162,17 @@ public:
     [[nodiscard]] M1Audio& sound() { return m_m1audio; }
     [[nodiscard]] const M1Audio& sound() const { return m_m1audio; }
 
-    [[nodiscard]] const RenderList& render_list() const override { return m_render_list; }
+#ifdef SM2_ARCADE1UP
+    [[nodiscard]] bool pipelined_3d() const override { return true; }
+#endif
+    [[nodiscard]] const RenderList& render_list() const override
+    {
+#ifdef SM2_ARCADE1UP
+        return m_render_shown;
+#else
+        return m_render_list;
+#endif
+    }
 
     void set_widescreen(u32 columns) override;
     [[nodiscard]] const SkyPanorama* sky_panorama() const override
@@ -179,6 +190,7 @@ public:
     }
     [[nodiscard]] u64 geometry_stage_nanoseconds() const override
     {
+        geo_wait();
         return m_geometry.last_run_nanoseconds();
     }
 
@@ -455,6 +467,22 @@ private:
 
     Inputs     m_inputs;
     RenderList m_render_list;
+
+#ifdef SM2_ARCADE1UP
+    /// The vblank geometry pass runs here, on a copy of the display list taken
+    /// at vblank; anything touching the geometry engine or the render list
+    /// waits for it first (geo_wait), so the result is the inline one. Declared
+    /// after the state it uses, so it is joined before that is destroyed.
+    std::vector<u32>  m_geo_snapshot;
+    /// The previous vblank's finished list, which the renderer draws while
+    /// this vblank's is built: 3D one frame late, matched by the GL tilemap
+    /// pass showing the previous frame's 2D (see TilemapPass).
+    RenderList        m_render_shown;
+    mutable GeoWorker m_geo_worker;
+    void geo_wait() const { m_geo_worker.wait(); }
+#else
+    void geo_wait() const {}
+#endif
 
     // -- diagnostics -------------------------------------------------------
     bool m_log_unmapped = false;
