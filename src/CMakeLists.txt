@@ -387,6 +387,7 @@ endif()
 # ---------------------------------------------------------------------------
 
 add_library(sm2_osd STATIC
+    osd/arcade_cabinet.cpp
     osd/audio.cpp
     osd/outputs.cpp
     osd/daytona_board.cpp
