@@ -92,8 +92,20 @@ public:
     // -- audio ---------------------------------------------------------------
 
     /// Samples generated since the last clear, interleaved stereo at 44100 Hz.
+#ifdef SM2_ARCADE1UP
+    // The board runs on its own thread (SoundLink), so the host drains a
+    // second buffer, filled by hand_over_samples() while the board is paused.
+    [[nodiscard]] std::span<const s16> pending_samples() const override { return m_ready; }
+    void clear_pending_samples() override { m_ready.clear(); }
+    void hand_over_samples()
+    {
+        m_ready.insert(m_ready.end(), m_pending.begin(), m_pending.end());
+        m_pending.clear();
+    }
+#else
     [[nodiscard]] std::span<const s16> pending_samples() const override { return m_pending; }
     void clear_pending_samples() override { m_pending.clear(); }
+#endif
 
     [[nodiscard]] u32 sample_rate() const override { return m_scsp.sample_rate(); }
 
@@ -191,6 +203,9 @@ private:
     u64 m_sample_phase = 0;
 
     std::vector<s16> m_pending;
+#ifdef SM2_ARCADE1UP
+    std::vector<s16> m_ready;
+#endif
 
     Counters m_counters;
     bool     m_warned_no_program = false;

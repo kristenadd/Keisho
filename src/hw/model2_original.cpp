@@ -280,7 +280,8 @@ bool Model2Original::init(const rom::GameSpec& game, rom::RomSet roms)
 #ifdef SM2_ARCADE1UP
     m_sound_link.configure([this](u32 cycles) { m_m1audio.run(cycles); },
                            [this](u8 value) { m_m1audio.write_txd(value); },
-                           [this](u8 value) { m_uart.write_rxd(value); }, kVerticalTotal);
+                           [this](u8 value) { m_uart.write_rxd(value); }, kVerticalTotal,
+                           [this] { m_m1audio.hand_over_samples(); });
     m_uart.set_tx_handler([this](u8 value) { m_sound_link.send(value); });
     m_m1audio.set_rxd_handler([this](u8 value) { m_sound_link.reply(value); });
     m_sound_link.set_threaded(true);
@@ -360,6 +361,9 @@ void Model2Original::reset()
     m_comm.reset();
 
     // After the UART, because reset() re-installs the sound board's own handlers.
+#ifdef SM2_ARCADE1UP
+    m_sound_link.sync();
+#endif
     m_m1audio.reset();
 
     m_cpu.reset();
@@ -1672,6 +1676,9 @@ void Model2Original::serialize(Archive& ar)
     m_dpram.serialize(ar);
     m_comm.serialize(ar);
     m_uart.serialize(ar);
+#ifdef SM2_ARCADE1UP
+    m_sound_link.sync();
+#endif
     m_m1audio.serialize(ar);
 
     ar.bytes(m_work_ram.data(), m_work_ram.size());

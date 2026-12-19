@@ -469,7 +469,8 @@ bool Model2B::init(const rom::GameSpec& game, rom::RomSet roms)
 #ifdef SM2_ARCADE1UP
     m_sound_link.configure([this](u32 cycles) { m_sound.run(cycles); },
                            [this](u8 value) { m_sound.midi_in(value); },
-                           [this](u8 value) { m_uart.write_rxd(value); }, kVerticalTotal);
+                           [this](u8 value) { m_uart.write_rxd(value); }, kVerticalTotal,
+                           [this] { m_sound.hand_over_samples(); });
     m_uart.set_tx_handler([this](u8 value) { m_sound_link.send(value); });
     m_sound.set_midi_out_handler([this](u8 value) { m_sound_link.reply(value); });
     m_sound_link.set_threaded(true);
@@ -520,6 +521,9 @@ void Model2B::reset()
     m_video.reset();
     m_copro.reset();
     m_geometry.reset();
+#ifdef SM2_ARCADE1UP
+    m_sound_link.sync();
+#endif
     m_sound.reset();
     m_render_list.clear();
 
@@ -1734,6 +1738,9 @@ void Model2B::serialize(Archive& ar)
     // (CoproSharc) and the DOA compression chip / RAM this board carries.
     m_cpu.serialize(ar);
     m_copro.serialize(ar);
+#ifdef SM2_ARCADE1UP
+    m_sound_link.sync();
+#endif
     m_sound.serialize(ar);
     m_io.serialize(ar);
     m_eeprom.serialize(ar);

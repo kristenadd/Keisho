@@ -51,11 +51,13 @@ SoundLink::~SoundLink()
 }
 
 void SoundLink::configure(std::function<void(u32)> run, std::function<void(u8)> to_board,
-                          std::function<void(u8)> to_host, u32 lines_per_frame)
+                          std::function<void(u8)> to_host, u32 lines_per_frame,
+                          std::function<void()> hand_over)
 {
     m_run             = std::move(run);
     m_to_board        = std::move(to_board);
     m_to_host         = std::move(to_host);
+    m_hand_over       = std::move(hand_over);
     m_lines_per_frame = std::max<u32>(lines_per_frame, 1);
 }
 
@@ -139,23 +141,42 @@ void SoundLink::end_line(u32 host_cycles)
     m_lines[m_host_line % kRing].count = 0;
 
     // Deliver every reply due by the end of this line. One from board line s is
-    // due at the end of min(s + kReplyDelay, frame end) - 1, so the board must
-    // have finished line + 1 - kReplyDelay, or the whole frame at its end.
+    // due at the end of line s + kReplyDelay - 1, so the board must have
+    // finished line + 1 - kReplyDelay.
     const u64 next = line + 1;
-    const u64 need = next % m_lines_per_frame == 0 ? next
-                     : next + 1 > kReplyDelay      ? next + 1 - kReplyDelay
-                                                   : 0;
-    wait_for_board(need);
+    wait_for_board(next + 1 > kReplyDelay ? next + 1 - kReplyDelay : 0);
     deliver_due(line);
 }
 
 void SoundLink::end_frame()
 {
     if (!threaded()) {
+        if (m_hand_over) {
+            m_hand_over();
+        }
         m_frame_thread_ns = 0;
         return;
     }
+    // The board may still be a few lines into this frame: no wait, just take
+    // what it has made so far, between two of its lines.
+    if (m_hand_over) {
+        std::lock_guard<std::mutex> lock(m_board_mutex);
+        m_hand_over();
+    }
     m_frame_thread_ns = m_thread_ns.exchange(0);
+}
+
+void SoundLink::sync()
+{
+    if (!threaded()) {
+        return;
+    }
+    m_board_wake_at.store(m_host_line);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+    }
+    m_board_cv.notify_one();
+    wait_for_board(m_host_line);
 }
 
 void SoundLink::wait_for_board(u64 lines_done)
@@ -223,14 +244,13 @@ void SoundLink::board_main()
                 published = m_published.load(std::memory_order_acquire);
             }
             if (line >= published) {
-                // Sleep until a batch of lines is ready, but never past the end
-                // of the frame, which the host waits for.
-                const u64 wake_at = std::min(line + kWakeBatch, frame_end(line));
+                // Sleep until a batch of lines is ready (sync() lowers the mark).
                 std::unique_lock<std::mutex> lock(m_mutex);
-                m_board_wake_at.store(wake_at);
+                m_board_wake_at.store(line + kWakeBatch);
                 m_board_sleeping.store(true);
-                m_board_cv.wait(lock,
-                                [&] { return m_quit.load() || m_published.load() >= wake_at; });
+                m_board_cv.wait(lock, [&] {
+                    return m_quit.load() || m_published.load() >= m_board_wake_at.load();
+                });
                 m_board_sleeping.store(false);
                 continue;
             }
@@ -238,12 +258,15 @@ void SoundLink::board_main()
 
         const auto start = std::chrono::steady_clock::now();
         while (line < published) {
-            const Line& record  = m_lines[line % kRing];
-            m_board_reply_line  = std::min(line + kReplyDelay, frame_end(line)) - 1;
-            for (u32 i = 0; i < record.count; ++i) {
-                m_to_board(record.bytes[i]);
+            const Line& record = m_lines[line % kRing];
+            m_board_reply_line = line + kReplyDelay - 1;
+            {
+                std::lock_guard<std::mutex> lock(m_board_mutex);
+                for (u32 i = 0; i < record.count; ++i) {
+                    m_to_board(record.bytes[i]);
+                }
+                m_run(record.cycles);
             }
-            m_run(record.cycles);
             ++line;
             m_done.store(line);
             if (m_host_sleeping.load()) {
