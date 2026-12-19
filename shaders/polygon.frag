@@ -584,6 +584,15 @@ void main()
         && ((nativePix.x ^ nativePix.y) & 1) == 0) {
         DISCARD;
     }
+#ifdef SM2_ALPHA_PREPASS
+    // The cabinet's depth pre-pass for polygons that discard (Poly3DPass): only
+    // whether the pixel is kept matters, so stop once that is known.
+    if ((p.flags & kFlagTextured) == 0u || (p.flags & kFlagTranslucent) == 0u
+        || p.replace != 0u) {
+        fragColour = vec4(0.0);
+        return;
+    }
+#endif
 
     // The stipple's 50%, premultiplied for the pass's over blend.
     const float coverage = ((p.flags & kFlagBlended) != 0u) ? 0.5 : 1.0;
@@ -665,6 +674,10 @@ void main()
         if (translucent && texel.y < kAlphaThreshold) {
             DISCARD;
         }
+#ifdef SM2_ALPHA_PREPASS
+        fragColour = vec4(0.0);
+        return;
+#endif
 
         // The filtered texel has eight bits but the tone curve has 128 entries, so
         // its low bit is dropped. Six bits of shade come out, and the clamp is

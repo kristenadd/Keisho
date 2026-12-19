@@ -110,6 +110,11 @@ private:
 
     u32 m_polygon_program = 0;
     u32 m_polygon_program_early = 0;  ///< early-fragment-tests variant
+#ifdef SM2_ARCADE1UP
+    /// polygon.frag stopped at the alpha test (SM2_ALPHA_PREPASS), for the
+    /// depth-ordered fill mask (draw_polygons). Zero on GL 4.1.
+    u32 m_polygon_program_prepass = 0;
+#endif
     u32 m_polygon_push_ubo = 0;  ///< backing buffer for polygon.vert's Push block
     u32 m_vao = 0;
 
@@ -163,6 +168,7 @@ private:
     std::shared_ptr<Pretriangulated> m_pre = std::make_shared<Pretriangulated>();
     bool m_upload_pending = false;
     void upload_geometry();
+    void draw_depth_ordered();
 #endif
 
     // -- custom textures ---------------------------------------------------

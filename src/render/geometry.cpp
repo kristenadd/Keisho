@@ -151,6 +151,15 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
     };
     std::vector<Vertex>   deferred_vertices;
     std::vector<Deferred> deferred;
+#ifdef SM2_ARCADE1UP
+    // The cabinet's fill mask is the depth buffer (each polygon's depth is its
+    // place in the list), which does not depend on drawing order: polygons that
+    // can discard are gathered into their own runs, drawn after the rest
+    // (Poly3DPass::draw_polygons), so every run can be as long as the scissor
+    // allows.
+    std::vector<Vertex> alpha_vertices;
+    std::vector<Batch>  alpha_batches;
+#endif
 
     for (const hw::RenderPolygon& poly : list.polygons) {
         // Untextured translucent polygons draw nothing (model2rd.ipp's
@@ -175,7 +184,12 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
         }
 
         const u32 triangles = static_cast<u32>(poly.num_vertices) - 2u;
-        if (frame.vertices.size() + deferred_vertices.size() + triangles * 3u > kMaxVertices
+#ifdef SM2_ARCADE1UP
+        const usize pending_vertices = frame.vertices.size() + alpha_vertices.size();
+#else
+        const usize pending_vertices = frame.vertices.size();
+#endif
+        if (pending_vertices + deferred_vertices.size() + triangles * 3u > kMaxVertices
             || frame.polygons.size() >= kMaxPolygons) {
             if (warned != nullptr && !*warned) {
                 *warned = true;
@@ -232,17 +246,25 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
             continue;
         }
 
-#ifdef SM2_ARCADE1UP
-        // One program for every opaque run, so batches split only on the
-        // scissor. Alternating early/late runs cost the cabinet's Mali driver
-        // ~400 draws and ~170 program switches a frame in Daytona USA, each
-        // revalidating every binding on the CPU. The late-test program draws a
-        // non-discarding polygon identically.
-        const bool can_early = false;
-#else
         const bool can_early = (params.flags & (kFlagChecker | kFlagTranslucent)) == 0;
-#endif
-
+#ifdef SM2_ARCADE1UP
+        // Alternating opaque and discarding runs in list order cost the
+        // cabinet's Mali driver ~400 draws and ~170 program switches a frame in
+        // Daytona USA. Here the two kinds go to separate run lists.
+        std::vector<Vertex>& out_vertices = can_early ? frame.vertices : alpha_vertices;
+        std::vector<Batch>&  out_batches  = can_early ? frame.batches : alpha_batches;
+        if (out_batches.empty() || out_batches.back().scissor.x != scissor.x
+            || out_batches.back().scissor.y != scissor.y
+            || out_batches.back().scissor.width != scissor.width
+            || out_batches.back().scissor.height != scissor.height) {
+            out_batches.push_back(
+                Batch{scissor, static_cast<u32>(out_vertices.size()), 0, can_early});
+        }
+        emit_fan(out_vertices);
+        out_batches.back().vertex_count =
+            static_cast<u32>(out_vertices.size()) - out_batches.back().first_vertex;
+        ++frame.drawn_polygons;
+#else
         // A new batch starts on a scissor or can_early change, so batches stay
         // in list order for the order-based fill mask.
         if (frame.batches.empty() || frame.batches.back().scissor.x != scissor.x
@@ -259,8 +281,18 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
         frame.batches.back().vertex_count =
             static_cast<u32>(frame.vertices.size()) - frame.batches.back().first_vertex;
         ++frame.drawn_polygons;
+#endif
     }
 
+#ifdef SM2_ARCADE1UP
+    // Opaque runs, then the runs that can discard, then the blended ones.
+    const u32 alpha_base = static_cast<u32>(frame.vertices.size());
+    frame.vertices.insert(frame.vertices.end(), alpha_vertices.begin(), alpha_vertices.end());
+    for (Batch batch : alpha_batches) {
+        batch.first_vertex += alpha_base;
+        frame.batches.push_back(batch);
+    }
+#endif
     for (auto it = deferred.rbegin(); it != deferred.rend(); ++it) {
         const ScissorRect& scissor = it->scissor;
         if (frame.batches.empty() || !frame.batches.back().blended

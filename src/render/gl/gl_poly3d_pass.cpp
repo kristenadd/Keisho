@@ -75,6 +75,12 @@ void Poly3DPass::shutdown()
         DeleteProgram(m_polygon_program_early);
         m_polygon_program_early = 0;
     }
+#ifdef SM2_ARCADE1UP
+    if (m_polygon_program_prepass != 0) {
+        DeleteProgram(m_polygon_program_prepass);
+        m_polygon_program_prepass = 0;
+    }
+#endif
     if (m_decode_program != 0) {
         DeleteProgram(m_decode_program);
         m_decode_program = 0;
@@ -120,6 +126,21 @@ bool Poly3DPass::create_programs()
     if (m_polygon_program_early == 0) {
         return false;
     }
+
+#ifdef SM2_ARCADE1UP
+    if (!is_gl41()) {
+        const std::string fragment_source_prepass = prepare_gl_source(
+            shaders::kPolygonFragGlsl, active_version_directive(), "SM2_ALPHA_PREPASS");
+        m_polygon_program_prepass =
+            compile_program(vertex_source.c_str(), fragment_source_prepass.c_str());
+        if (m_polygon_program_prepass != 0) {
+            UniformBlockBinding(m_polygon_program_prepass,
+                                GetUniformBlockIndex(m_polygon_program_prepass, "Push"), 4);
+        } else {
+            SM2_WARN("gl: no alpha pre-pass program; the 3D keeps the stencil fill mask");
+        }
+    }
+#endif
 
     // polygon.vert's Push block is at binding 4 under SM2_TARGET_GL.
     const u32 polygon_block = GetUniformBlockIndex(m_polygon_program, "Push");
@@ -425,18 +446,25 @@ void Poly3DPass::draw_polygons()
     BufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(push)), &push);
     BindBufferBase(GL_UNIFORM_BUFFER, 4, m_polygon_push_ubo);
 
-    // The fill mask: polygons arrive nearest first, and a fragment draws only
-    // where nothing has drawn yet, claiming the pixel when it does.
-    Enable(GL_STENCIL_TEST);
-    StencilFunc(GL_EQUAL, 0, 0xff);
-    StencilOp(GL_KEEP, GL_KEEP, GL_INCR);
-    StencilMask(0xff);
+#ifdef SM2_ARCADE1UP
+    const bool depth_ordered = m_polygon_program_prepass != 0;
+#else
+    constexpr bool depth_ordered = false;
+#endif
+    if (!depth_ordered) {
+        // The fill mask: polygons arrive nearest first, and a fragment draws only
+        // where nothing has drawn yet, claiming the pixel when it does.
+        Enable(GL_STENCIL_TEST);
+        StencilFunc(GL_EQUAL, 0, 0xff);
+        StencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+        StencilMask(0xff);
 
-    // Everything but the blended pass keeps the fill mask; with blending on it
-    // also records its draw order as depth for that pass to test.
-    if (m_blend_translucency) {
-        Enable(GL_DEPTH_TEST);
-        DepthFunc(GL_ALWAYS);
+        // Everything but the blended pass keeps the fill mask; with blending on it
+        // also records its draw order as depth for that pass to test.
+        if (m_blend_translucency) {
+            Enable(GL_DEPTH_TEST);
+            DepthFunc(GL_ALWAYS);
+        }
     }
 
     // Premultiplied over, as in the Vulkan polygon blend state.
@@ -477,6 +505,13 @@ void Poly3DPass::draw_polygons()
     EnableVertexAttribArray(2);
     EnableVertexAttribArray(3);
 
+#ifdef SM2_ARCADE1UP
+    if (depth_ordered) {
+        draw_depth_ordered();
+        return;
+    }
+#endif
+
     // Bindings are global, shared by both programs; only UseProgram switches.
     u32  bound   = 0;
     bool blended = false;
@@ -508,5 +543,77 @@ void Poly3DPass::draw_polygons()
     Disable(GL_DEPTH_TEST);
     DepthMask(GL_TRUE);
 }
+
+#ifdef SM2_ARCADE1UP
+// The cabinet's fill mask, in the depth buffer rather than the stencil. A
+// polygon's depth is its place in the list (polygon.vert), so "the first
+// polygon to keep a pixel has it" is a LESS depth test, whatever the drawing
+// order: opaque runs draw with early fragment tests (the Mali GPU then skips
+// every covered pixel), and runs that can discard take a depth-only pre-pass
+// that stops at the alpha test, then a colour pass that shades only where each
+// polygon won (EQUAL). triangulate() orders the runs opaque, discarding,
+// blended. Three or four program switches a frame instead of hundreds.
+void Poly3DPass::draw_depth_ordered()
+{
+    const std::vector<render::Batch>& batches = m_frame_geometry.batches;
+    const usize                       count   = batches.size();
+    const auto draw = [&](const render::Batch& batch) {
+        if (batch.vertex_count == 0) {
+            return;
+        }
+        const GLint n = static_cast<GLint>(m_render_scale);
+        Scissor(batch.scissor.x * n, batch.scissor.y * n,
+               static_cast<GLsizei>(batch.scissor.width * m_render_scale),
+               static_cast<GLsizei>(batch.scissor.height * m_render_scale));
+        DrawArrays(GL_TRIANGLES, static_cast<GLint>(batch.first_vertex),
+                  static_cast<GLsizei>(batch.vertex_count));
+    };
+
+    Disable(GL_STENCIL_TEST);
+    Enable(GL_DEPTH_TEST);
+    DepthFunc(GL_LESS);
+    DepthMask(GL_TRUE);
+
+    usize index = 0;
+    if (index < count && batches[index].early) {
+        UseProgram(m_polygon_program_early);
+        for (; index < count && batches[index].early; ++index) {
+            draw(batches[index]);
+        }
+    }
+
+    const usize alpha_begin = index;
+    while (index < count && !batches[index].early && !batches[index].blended) {
+        ++index;
+    }
+    if (index > alpha_begin) {
+        UseProgram(m_polygon_program_prepass);
+        ColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        for (usize i = alpha_begin; i < index; ++i) {
+            draw(batches[i]);
+        }
+        ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        UseProgram(m_polygon_program_early);
+        DepthFunc(GL_EQUAL);
+        DepthMask(GL_FALSE);
+        for (usize i = alpha_begin; i < index; ++i) {
+            draw(batches[i]);
+        }
+    }
+
+    if (index < count) {
+        // Blended: over whatever won the pixel, tested against its place.
+        UseProgram(m_polygon_program);
+        DepthFunc(GL_LESS);
+        DepthMask(GL_FALSE);
+        for (; index < count; ++index) {
+            draw(batches[index]);
+        }
+    }
+
+    Disable(GL_DEPTH_TEST);
+    DepthMask(GL_TRUE);
+}
+#endif
 
 }  // namespace sm2::render::gl

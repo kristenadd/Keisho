@@ -55,6 +55,12 @@ layout(push_constant) uniform Push {
 #endif
 } pc;
 
+#if defined(SM2_TARGET_GL) && defined(SM2_ARCADE1UP)
+// The cabinet draws alpha-tested polygons twice and matches them with an
+// EQUAL depth test, across programs built from this shader.
+invariant gl_Position;
+#endif
+
 void main()
 {
     vec2 ndc = inPosition * pc.invRaster * 2.0 - 1.0;
