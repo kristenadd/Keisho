@@ -557,12 +557,22 @@ void main()
     // Texture coordinate from the edge walk, not the rasteriser's per-triangle
     // interpolation of vTexel, which warps textured quads. gl_FragCoord is already
     // in the ring's space on both targets; only the render scale is divided out.
+#if defined(SM2_TARGET_GL) && defined(SM2_ARCADE1UP)
+    // The cabinet's GPU cannot afford the per-pixel edge walk. The hardware's
+    // perspective-correct interpolation of the vertex texture point is the same
+    // projective map for a planar polygon (w is the view depth), and
+    // gl_FragCoord.w is 1/w interpolated in screen space, i.e. 1/z. Only quads
+    // that are not planar come out differently.
+    const float zRecon  = 1.0 / gl_FragCoord.w;
+    const vec2  texelUV = vTexel;
+#else
     const vec2  nativeCoord = gl_FragCoord.xy / float(pc.renderScale);
     const vec3  interp      = polygonInterpolate(vPolygon, nativeCoord.x, nativeCoord.y);
     const float invZ        = interp.z;
     const float zRecon      = 1.0 / invZ;
     // Raw u,v in eighths.
     const vec2  texelUV     = vec2(interp.x, interp.y) * zRecon;
+#endif
 
     const vec2 texelDx = dFdx(texelUV);
     const vec2 texelDy = dFdy(texelUV);
