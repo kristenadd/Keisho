@@ -22,6 +22,9 @@
 #include "render/gl/gl_common.h"
 #include "render/geometry.h"
 
+#include <array>
+#include <atomic>
+#include <memory>
 #include <vector>
 
 namespace sm2::hw {
@@ -146,6 +149,19 @@ private:
     u32 m_texture_quality = 0;  ///< 0 = faithful single-tap, else tap ceiling
 
     bool m_blend_translucency = false;
+
+#ifdef SM2_ARCADE1UP
+    /// Frames triangulated on the geometry worker (pipelined_3d machines), one
+    /// per job parity. Shared with the consumer the machine holds, so it
+    /// outlives this pass if need be.
+    struct Pretriangulated {
+        std::array<render::TriangulatedFrame, 2> frames;
+        std::array<std::atomic<u64>, 2>          job{};
+        std::atomic<bool>                        blend{false};
+        bool                                     warned = false;  ///< worker-only
+    };
+    std::shared_ptr<Pretriangulated> m_pre = std::make_shared<Pretriangulated>();
+#endif
 
     // -- custom textures ---------------------------------------------------
 

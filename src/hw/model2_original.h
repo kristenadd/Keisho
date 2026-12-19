@@ -164,6 +164,13 @@ public:
 
 #ifdef SM2_ARCADE1UP
     [[nodiscard]] bool pipelined_3d() const override { return true; }
+    void set_geometry_consumer(GeometryConsumer consumer) const override
+    {
+        geo_wait();
+        m_geo_consumer = std::move(consumer);
+    }
+    [[nodiscard]] bool has_geometry_consumer() const override { return bool(m_geo_consumer); }
+    [[nodiscard]] u64 shown_geometry_job() const override { return m_geo_shown_job; }
 #endif
     [[nodiscard]] const RenderList& render_list() const override
     {
@@ -478,6 +485,10 @@ private:
     /// this vblank's is built: 3D one frame late, matched by the GL tilemap
     /// pass showing the previous frame's 2D (see TilemapPass).
     RenderList        m_render_shown;
+    std::vector<u16>  m_geo_palette;  ///< the 3D palette at the job's vblank
+    u64               m_geo_job       = 0;  ///< the last job launched
+    u64               m_geo_shown_job = 0;  ///< the job m_render_shown came from
+    mutable GeometryConsumer m_geo_consumer;
     mutable GeoWorker m_geo_worker;
     void geo_wait() const { m_geo_worker.wait(); }
 #else

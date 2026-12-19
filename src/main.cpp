@@ -39,6 +39,9 @@
 #include "hw/model2_softrender.h"
 #include "hw/model2_softrender_async.h"
 #include "hw/rewind.h"
+#ifdef SM2_ARCADE1UP
+#include "hw/geo_worker.h"
+#endif
 #if defined(__ANDROID__)
 #  include "osd/android_platform.h"
 #endif
@@ -2816,7 +2819,18 @@ int main(int argc, char** argv)
             return bound != SDLK_UNKNOWN && key.key == bound;
         };
 
+#ifdef SM2_ARCADE1UP
+        // A Model 2 game's next frame is emulated here while this one is
+        // composited, presented and paced (see the launch before
+        // composite_native_frame). Joined at the top of each iteration, so
+        // nothing else ever touches the machine while it runs.
+        hw::GeoWorker emulate_ahead;
+        bool          frame_ahead = false;  ///< the next run_frame() is already done
+#endif
         while (running) {
+#ifdef SM2_ARCADE1UP
+            emulate_ahead.wait();
+#endif
             const u64 frame_start_ns = SDL_GetTicksNS();
 
             // Inputs in the background, as the wheel settings last set it.
@@ -3205,6 +3219,10 @@ int main(int argc, char** argv)
 
                 // Inputs are levels the program polls during the frame, so they
                 // are set before it runs.
+#ifdef SM2_ARCADE1UP
+                // Polled before the frame was launched ahead.
+                if (!frame_ahead)
+#endif
                 input.poll(&machine_any->inputs(), loaded->game);
                 // Push the live settings (the GUI changes these) before computing
                 // this frame's force, so slider and calibration take effect now.
@@ -3303,6 +3321,11 @@ int main(int argc, char** argv)
                 }
                 {
                     auto scope = core::maybe_scope(stage_run_frame, profile_sample);
+#ifdef SM2_ARCADE1UP
+                    if (frame_ahead) {
+                        frame_ahead = false;
+                    } else
+#endif
                     machine_any->run_frame();
                 }
                 if (!rewinding) {
@@ -3598,7 +3621,20 @@ int main(int argc, char** argv)
                 // Render test mode shows the host's framebuffer bank instead of the
                 // 3D pass; it is already composed into the layers.
                 const bool skip_3d = machine_iface && machine_iface->render_test_mode();
-                backend->composite_native_frame(video.background(), skip_3d);
+                const auto background = video.background();
+#ifdef SM2_ARCADE1UP
+                // Everything this frame reads from the machine is uploaded by
+                // now, so emulate the next frame while it is drawn and shown.
+                if (machine_iface != nullptr && loaded.has_value() && running && !effective_pause
+                    && !draining && !gui.visible() && !gui.picker_active() && !gui.load_error_open()
+                    && !options.profile && !options.config.rewind && !texture_dumper
+                    && !return_to_picker_requested) {
+                    input.poll(&machine_any->inputs(), loaded->game);
+                    emulate_ahead.launch([machine_any] { machine_any->run_frame(); });
+                    frame_ahead = true;
+                }
+#endif
+                backend->composite_native_frame(background, skip_3d);
             }
 
             // Read back the finished native frame before it is scaled.
@@ -3683,7 +3719,11 @@ int main(int argc, char** argv)
             }
             gui.new_frame();
             // Live link state for the Network tab.
+#ifdef SM2_ARCADE1UP
+            if (machine_any != nullptr && !frame_ahead) {
+#else
             if (machine_any != nullptr) {
+#endif
                 const hw::CommBoard& comm = machine_any->comm();
                 gui.set_link_status(osd::Gui::LinkStatus{
                     options.config.link_enabled, comm.enabled(), comm.link_alive(),
@@ -3838,6 +3878,10 @@ int main(int argc, char** argv)
             // Unload the game and return to the picker, after the frame is
             // submitted: save NVRAM, wait for the GPU, drop the machine.
             if (return_to_picker_requested) {
+#ifdef SM2_ARCADE1UP
+                emulate_ahead.wait();
+                frame_ahead = false;
+#endif
                 return_to_picker_requested = false;
                 async_soft.forget_machine();
                 if (machine_any != nullptr) {
@@ -3924,6 +3968,10 @@ int main(int argc, char** argv)
                                         i18n::tr("Drop a .zip or .7z ROM archive to play it."), {});
                     continue;
                 }
+#ifdef SM2_ARCADE1UP
+                emulate_ahead.wait();
+                frame_ahead = false;
+#endif
                 if (machine_any != nullptr) {
                     machine_any->save_nvram();
                 }
@@ -3977,6 +4025,11 @@ int main(int argc, char** argv)
 
             // Save or load a state between frames, so the machine is never
             // mid-run_frame.
+#ifdef SM2_ARCADE1UP
+            if (state_action.has_value()) {
+                emulate_ahead.wait();
+            }
+#endif
             if (state_action.has_value() && machine_any != nullptr && loaded.has_value()) {
                 const std::string path = hw::state_slot_path(
                     options.config.states_dir, loaded->game.name, state_action->slot);
@@ -4053,6 +4106,9 @@ int main(int argc, char** argv)
                 window.set_title(build_title());
             }
         }
+#ifdef SM2_ARCADE1UP
+        emulate_ahead.wait();
+#endif
 
         if (texture_dumper) {
             async_soft.wait();

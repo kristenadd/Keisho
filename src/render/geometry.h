@@ -22,12 +22,14 @@
 #include "core/types.h"
 #include "render/backend.h"
 
+#include <span>
 #include <vector>
 
 namespace sm2::hw {
 class Model2MachineBase;
 class Model2Video;
 struct RenderPolygon;
+struct RenderList;
 }  // namespace sm2::hw
 
 namespace sm2::render {
@@ -180,6 +182,16 @@ constexpr u32 kMaxPolygons = 1 << 15;
                                             bool*                        warned,
                                             TextureReplacements*         replacements = nullptr,
                                             bool                         blend_translucency = false);
+
+#ifdef SM2_ARCADE1UP
+/// triangulate() of a given list, with the 3D palette from `polygon_palette`
+/// (a copy of Model2Video's 1024 polygon entries) and no texture replacement:
+/// safe off the emulation thread.
+[[nodiscard]] TriangulatedFrame triangulate_list(const hw::RenderList& list,
+                                                 std::span<const u16>  polygon_palette,
+                                                 bool*                 warned,
+                                                 bool                  blend_translucency);
+#endif
 
 /// A backend-neutral rectangle in window pixels: a Vulkan `VkViewport`'s twin.
 struct Letterbox {

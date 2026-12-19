@@ -329,9 +329,40 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
 
     sync_replacements();
 
+#ifdef SM2_ARCADE1UP
+    // A pipelined machine's list was triangulated on the geometry worker when
+    // it was built; take that frame if it is the one being shown.
+    bool pretriangulated = false;
+    if (machine != nullptr && machine->pipelined_3d() && !m_atlas_live) {
+        m_pre->blend.store(m_blend_translucency, std::memory_order_relaxed);
+        if (!machine->has_geometry_consumer()) {
+            machine->set_geometry_consumer(
+                [pre = m_pre](const hw::RenderList& list, std::span<const u16> palette, u64 job) {
+                    const usize slot = static_cast<usize>(job & 1);
+                    pre->job[slot].store(~u64{0}, std::memory_order_relaxed);
+                    pre->frames[slot] = render::triangulate_list(
+                        list, palette, &pre->warned, pre->blend.load(std::memory_order_relaxed));
+                    pre->job[slot].store(job, std::memory_order_release);
+                });
+        }
+        const u64   shown = machine->shown_geometry_job();
+        const usize slot  = static_cast<usize>(shown & 1);
+        if (m_pre->job[slot].load(std::memory_order_acquire) == shown) {
+            std::swap(m_frame_geometry, m_pre->frames[slot]);
+            m_pre->job[slot].store(~u64{0}, std::memory_order_relaxed);
+            pretriangulated = true;
+        }
+    }
+    if (!pretriangulated) {
+        m_frame_geometry = render::triangulate(machine, video, &m_capacity_warned,
+                                               m_atlas_live ? m_replacements : nullptr,
+                                               m_blend_translucency);
+    }
+#else
     m_frame_geometry = render::triangulate(machine, video, &m_capacity_warned,
                                            m_atlas_live ? m_replacements : nullptr,
                                            m_blend_translucency);
+#endif
 
     m_vertex_count = static_cast<u32>(m_frame_geometry.vertices.size());
     if (m_vertex_count != 0) {

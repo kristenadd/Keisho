@@ -628,6 +628,11 @@ void PersistentBuffer::write(const void* data, usize bytes) const
         std::memcpy(mapped, data, bytes);
     } else {
         BindBuffer(target, handle);
+#ifdef SM2_ARCADE1UP
+        // Orphan first: the cabinet's Mali driver otherwise stalls the upload
+        // until the GPU has finished with last frame's contents.
+        BufferData(target, static_cast<GLsizeiptr>(size), nullptr, GL_DYNAMIC_DRAW);
+#endif
         BufferSubData(target, 0, static_cast<GLsizeiptr>(bytes), data);
     }
 }

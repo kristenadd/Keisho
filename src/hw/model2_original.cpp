@@ -331,6 +331,8 @@ void Model2Original::reset()
     m_render_list.clear();
 #ifdef SM2_ARCADE1UP
     m_render_shown.clear();
+    // No consumer result matches the cleared list.
+    m_geo_shown_job = ++m_geo_job;
 #endif
 
     m_copro_debt    = 0;
@@ -532,8 +534,24 @@ void Model2Original::on_vblank_start()
         m_geometry.set_crtc_offsets(m_video.crtc_x_offset(), m_video.crtc_y_offset());
 #ifdef SM2_ARCADE1UP
         std::swap(m_render_shown, m_render_list);
+        m_geo_shown_job = m_geo_job;
+        const u64 job   = ++m_geo_job;
         std::copy(m_buffer_ram.begin(), m_buffer_ram.end(), m_geo_snapshot.begin());
-        m_geo_worker.launch([this] { m_geometry.run(&m_render_list); });
+        if (m_geo_consumer) {
+            constexpr usize kPolygonPalette = 0x1000;
+            m_geo_palette.clear();
+            if (m_palette_ram.size() > kPolygonPalette) {
+                const usize n = std::min<usize>(1024, m_palette_ram.size() - kPolygonPalette);
+                m_geo_palette.assign(m_palette_ram.begin() + kPolygonPalette,
+                                     m_palette_ram.begin() + kPolygonPalette + n);
+            }
+        }
+        m_geo_worker.launch([this, job] {
+            m_geometry.run(&m_render_list);
+            if (m_geo_consumer) {
+                m_geo_consumer(m_render_list, m_geo_palette, job);
+            }
+        });
 #else
         m_geometry.run(&m_render_list);
 #endif
@@ -2016,6 +2034,12 @@ void Model2Original::update_sky()
 
 void Model2Original::set_widescreen(u32 columns)
 {
+#ifdef SM2_ARCADE1UP
+    // Called every frame; only a change needs the geometry pass to finish.
+    if (columns == m_widescreen_columns) {
+        return;
+    }
+#endif
     geo_wait();
     m_geometry.set_widescreen(columns);
     m_widescreen_columns = columns;

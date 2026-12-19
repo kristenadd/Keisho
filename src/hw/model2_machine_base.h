@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -90,6 +91,15 @@ public:
     /// render_list() is the previous vblank's, so the renderer shows the 2D
     /// one frame late to match (TilemapPass).
     [[nodiscard]] virtual bool pipelined_3d() const { return false; }
+
+    /// Called on the geometry worker with each vblank's finished list, a copy
+    /// of the 1024 polygon palette entries from that vblank, and the job's
+    /// number, so the renderer can triangulate there too.
+    using GeometryConsumer = std::function<void(const RenderList&, std::span<const u16>, u64)>;
+    virtual void set_geometry_consumer(GeometryConsumer /*consumer*/) const {}
+    [[nodiscard]] virtual bool has_geometry_consumer() const { return false; }
+    /// The job number of the list render_list() returns.
+    [[nodiscard]] virtual u64 shown_geometry_job() const { return 0; }
 #endif
 
     /// Draw the scenery to the edge of the course, where a game supports it.

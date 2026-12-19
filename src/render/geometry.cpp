@@ -52,7 +52,11 @@ u32 deepest_mip_level(u32 width, u32 height)
     return level;
 }
 
-PolyParams describe_polygon(const hw::RenderPolygon& poly, const hw::Model2Video& video)
+namespace {
+
+/// describe_polygon() with the 3D palette lookup as `colour(base)`.
+template <class Colour>
+PolyParams describe_polygon_with(const hw::RenderPolygon& poly, const Colour& colour)
 {
     PolyParams params{};
 
@@ -68,7 +72,7 @@ PolyParams describe_polygon(const hw::RenderPolygon& poly, const hw::Model2Video
 
     // Ten bits of colour base into the 3D half of palette RAM, kept as
     // components because shading is per pixel.
-    params.colour     = video.polygon_colour_components((poly.texheader[3] >> 6) & 0x3ff);
+    params.colour     = colour((poly.texheader[3] >> 6) & 0x3ff);
     params.luma_base  = static_cast<u32>(poly.texheader[1] & 0xff) << 7;
     params.luma_scale = poly.luma;
     params.tex_lod    = poly.texlod;
@@ -120,22 +124,23 @@ PolyParams describe_polygon(const hw::RenderPolygon& poly, const hw::Model2Video
     return params;
 }
 
-TriangulatedFrame triangulate(const hw::Model2MachineBase* machine,
-                              const hw::Model2Video&       video,
-                              bool*                        warned,
-                              TextureReplacements*         replacements,
-                              bool                         blend_translucency)
+}  // namespace
+
+PolyParams describe_polygon(const hw::RenderPolygon& poly, const hw::Model2Video& video)
+{
+    return describe_polygon_with(
+        poly, [&](u32 base) { return video.polygon_colour_components(base); });
+}
+
+namespace {
+
+/// triangulate() over `list`, with the polygon parameters from
+/// `describe(poly)`, which also applies any texture replacement.
+template <class Describe>
+TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& describe,
+                                   bool* warned, bool blend_translucency)
 {
     TriangulatedFrame frame;
-    if (machine == nullptr) {
-        return frame;
-    }
-    if (replacements != nullptr && replacements->empty()) {
-        replacements = nullptr;
-    }
-    if (replacements != nullptr) {
-        replacements->begin_frame(*machine, video);
-    }
 
     // Blended polygons are held back and appended after everything else in
     // reverse, so each blends over what is behind it.
@@ -147,7 +152,7 @@ TriangulatedFrame triangulate(const hw::Model2MachineBase* machine,
     std::vector<Vertex>   deferred_vertices;
     std::vector<Deferred> deferred;
 
-    for (const hw::RenderPolygon& poly : machine->render_list().polygons) {
+    for (const hw::RenderPolygon& poly : list.polygons) {
         // Untextured translucent polygons draw nothing (model2rd.ipp's
         // draw_scanline_solid returns early). Textured translucent ones do
         // draw, alpha-testing each texel, so they must not be culled
@@ -182,10 +187,7 @@ TriangulatedFrame triangulate(const hw::Model2MachineBase* machine,
         }
 
         const u32        index  = static_cast<u32>(frame.polygons.size());
-        PolyParams params = describe_polygon(poly, video);
-        if (replacements != nullptr && (params.flags & kFlagTextured) != 0) {
-            replacements->resolve(*machine, video, poly, &params);
-        }
+        PolyParams params = describe(poly);
         const bool blended = blend_translucency && (params.flags & kFlagChecker) != 0;
         if (blended) {
             params.flags = (params.flags & ~kFlagChecker) | kFlagBlended;
@@ -277,6 +279,57 @@ TriangulatedFrame triangulate(const hw::Model2MachineBase* machine,
 
     return frame;
 }
+
+}  // namespace
+
+TriangulatedFrame triangulate(const hw::Model2MachineBase* machine,
+                              const hw::Model2Video&       video,
+                              bool*                        warned,
+                              TextureReplacements*         replacements,
+                              bool                         blend_translucency)
+{
+    if (machine == nullptr) {
+        return TriangulatedFrame{};
+    }
+    if (replacements != nullptr && replacements->empty()) {
+        replacements = nullptr;
+    }
+    if (replacements != nullptr) {
+        replacements->begin_frame(*machine, video);
+    }
+    return triangulate_with(
+        machine->render_list(),
+        [&](const hw::RenderPolygon& poly) {
+            PolyParams params = describe_polygon(poly, video);
+            if (replacements != nullptr && (params.flags & kFlagTextured) != 0) {
+                replacements->resolve(*machine, video, poly, &params);
+            }
+            return params;
+        },
+        warned, blend_translucency);
+}
+
+#ifdef SM2_ARCADE1UP
+TriangulatedFrame triangulate_list(const hw::RenderList&  list,
+                                   std::span<const u16>   polygon_palette,
+                                   bool*                  warned,
+                                   bool                   blend_translucency)
+{
+    // Model2Video::polygon_colour_components over a copy of the 3D palette.
+    const auto colour = [&](u32 base) -> u32 {
+        const u32 entry = base & 0x3ff;
+        if (entry >= polygon_palette.size()) {
+            return 0;
+        }
+        const u16 c = polygon_palette[entry];
+        return static_cast<u32>(c & 0x1f) | (static_cast<u32>((c >> 5) & 0x1f) << 8)
+             | (static_cast<u32>((c >> 10) & 0x1f) << 16);
+    };
+    return triangulate_with(
+        list, [&](const hw::RenderPolygon& poly) { return describe_polygon_with(poly, colour); },
+        warned, blend_translucency);
+}
+#endif
 
 Letterbox compute_letterbox(u32           window_width,
                             u32           window_height,
