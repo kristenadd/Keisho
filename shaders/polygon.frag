@@ -522,12 +522,17 @@ vec3 polygonInterpolate(uint idx, float fx, float fy)
             continue;
         }
         const float t   = clamp((fy - y1) / (y2 - y1), 0.0, 1.0);
-        // Through locals: Mali's GLES driver (r20) rejects a readonly buffer
-        // element passed straight to a function.
+#ifdef SM2_ARCADE1UP
+        // Through locals: the cabinet's Mali r20 driver rejects a readonly
+        // buffer element passed straight to a function.
         const float ozI = GEOM(idx).oneOverZ[i];
         const float ozJ = GEOM(idx).oneOverZ[j];
         const float x   = mix(GEOM(idx).x[i] + stereoShift(ozI),
                               GEOM(idx).x[j] + stereoShift(ozJ), t);
+#else
+        const float x   = mix(GEOM(idx).x[i] + stereoShift(GEOM(idx).oneOverZ[i]),
+                              GEOM(idx).x[j] + stereoShift(GEOM(idx).oneOverZ[j]), t);
+#endif
         const vec3  ppp = vec3(mix(GEOM(idx).uOverZ[i],   GEOM(idx).uOverZ[j],   t),
                                mix(GEOM(idx).vOverZ[i],   GEOM(idx).vOverZ[j],   t),
                                mix(GEOM(idx).oneOverZ[i], GEOM(idx).oneOverZ[j], t));

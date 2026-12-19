@@ -29,9 +29,10 @@
 //   R = y even, x even     G = y even, x odd
 //   B = y odd,  x even     A = y odd,  x odd
 
-// 8x8 under GL: Mali's GLES drivers cap a register-heavy shader below 256
-// invocations and refuse to link it. Nothing here depends on the size.
-#ifdef SM2_TARGET_GL
+// 8x8 for the Arcade1Up cabinet's GL: its Mali r20 driver caps this
+// register-heavy shader below 256 invocations and refuses to link it. Nothing
+// here depends on the size.
+#if defined(SM2_TARGET_GL) && defined(SM2_ARCADE1UP)
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #else
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;

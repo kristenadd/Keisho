@@ -309,6 +309,9 @@ std::string prepare_gl_source(const char* embedded_source, const char* version_d
     }
 
     std::string header = std::string(version_directive) + "\n#define SM2_TARGET_GL 1\n";
+#ifdef SM2_ARCADE1UP
+    header += "#define SM2_ARCADE1UP 1\n";
+#endif
     if (extra_define != nullptr) {
         header += "#define " + std::string(extra_define) + " 1\n";
     }

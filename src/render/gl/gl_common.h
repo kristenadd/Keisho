@@ -228,6 +228,15 @@ inline constexpr const char* kGl41VersionDirective = "#version 410 core";
 /// precision qualifiers ES requires.
 inline constexpr const char* kEsVersionDirective = "#version 310 es";
 
+/// Side of the GL compute shaders' square workgroups (tilemap_compose.comp,
+/// texel_decode.comp). The Arcade1Up cabinet's Mali driver will not link them
+/// at 16x16.
+#ifdef SM2_ARCADE1UP
+inline constexpr u32 kGlComputeGroup = 8;
+#else
+inline constexpr u32 kGlComputeGroup = 16;
+#endif
+
 /// Returns the version directive matching the currently active context.
 /// Set by GlBackend::init() once the context is created.
 [[nodiscard]] const char* active_version_directive();

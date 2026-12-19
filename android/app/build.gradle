@@ -2,6 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
+def arcade1up = project.hasProperty('arcade1up')
 def generatedAssetsDir = layout.buildDirectory.dir("generated/assets/keisho")
 def generatedSdlJavaDir = layout.buildDirectory.dir("generated/java/sdl")
 
@@ -41,10 +42,11 @@ android {
                           "-DSM2_BUILD_OPENGL_DESKTOP=OFF",
                           "-DSM2_BUILD_OPENGL_ES=ON",
                           "-DSM2_BUILD_VULKAN=ON",
-                          "-DSM2_BUILD_TESTS=OFF"
-                // -PkeishoAbis=armeabi-v7a (or a comma list) for 32-bit-only
-                // devices, which get the interpreters: the JITs are 64-bit hosts.
-                abiFilters(*(project.findProperty('keishoAbis') ?: 'arm64-v8a').toString().split(',')*.trim())
+                          "-DSM2_BUILD_TESTS=OFF",
+                          "-DSM2_ARCADE1UP=${arcade1up ? 'ON' : 'OFF'}"
+                // -Parcade1up: the Arcade1Up (MT8168) cabinet, 32-bit only, so
+                // the interpreters (the JITs are 64-bit hosts).
+                abiFilters arcade1up ? 'armeabi-v7a' : 'arm64-v8a'
             }
         }
     }

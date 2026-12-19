@@ -299,8 +299,8 @@ void TilemapPass::dispatch_compose(const hw::Model2MachineBase& machine,
     BufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(push), push);
     BindBufferBase(GL_UNIFORM_BUFFER, 0, m_compute_ubo);
 
-    const u32 groups_x = (width() + 7) / 8;
-    const u32 groups_y = (kSourceHeight + 7) / 8;
+    const u32 groups_x = (width() + kGlComputeGroup - 1) / kGlComputeGroup;
+    const u32 groups_y = (kSourceHeight + kGlComputeGroup - 1) / kGlComputeGroup;
     DispatchCompute(groups_x, groups_y, 1);
 
     // The compute shader's writes must be visible before the copy to textures.

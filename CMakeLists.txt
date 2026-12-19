@@ -97,6 +97,15 @@ option(SM2_WERROR       "Treat compiler warnings as errors"        OFF)
 option(SM2_SHADER_WERROR "Treat shader compiler warnings as errors" ON)
 option(SM2_BUILD_TESTS  "Build unit tests"                          OFF)
 
+# The Arcade1Up Ridge Racer cabinet: MediaTek MT8168, four Cortex-A53s,
+# 32-bit-only Android 10, Mali-G52 on an r20 GLES driver. Works around that
+# driver in the GL shaders and runs the Model 2 sound board on its own core.
+# Every other build is unaffected.
+option(SM2_ARCADE1UP "Build for the Arcade1Up (MT8168) cabinet" OFF)
+if(SM2_ARCADE1UP)
+    add_compile_definitions(SM2_ARCADE1UP=1)
+endif()
+
 # Dependencies come from the system where available, falling back to the copies
 # under 3rdparty/, so a recursive checkout builds offline. See
 # cmake/Dependencies.cmake.
