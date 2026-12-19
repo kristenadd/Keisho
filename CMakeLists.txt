@@ -104,6 +104,11 @@ option(SM2_BUILD_TESTS  "Build unit tests"                          OFF)
 option(SM2_ARCADE1UP "Build for the Arcade1Up (MT8168) cabinet" OFF)
 if(SM2_ARCADE1UP)
     add_compile_definitions(SM2_ARCADE1UP=1)
+    if(ANDROID)
+        # Bind calls inside libmain.so directly instead of through the PLT:
+        # 6-7% of the emulation thread on the cabinet went to PLT stubs.
+        add_link_options(-Wl,-Bsymbolic-functions)
+    endif()
 endif()
 
 # Dependencies come from the system where available, falling back to the copies

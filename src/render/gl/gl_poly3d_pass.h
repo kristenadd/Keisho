@@ -161,6 +161,8 @@ private:
         bool                                     warned = false;  ///< worker-only
     };
     std::shared_ptr<Pretriangulated> m_pre = std::make_shared<Pretriangulated>();
+    bool m_upload_pending = false;
+    void upload_geometry();
 #endif
 
     // -- custom textures ---------------------------------------------------

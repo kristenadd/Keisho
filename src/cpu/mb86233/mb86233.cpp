@@ -1188,6 +1188,17 @@ void MB86233::execute_run()
 		do_stall:
 			m_pc = m_ppc;
 			m_stall = false;
+#ifdef SM2_ARCADE1UP
+			// Only an empty input FIFO stalls, and only the host refills it,
+			// after this slice: every retry until then stalls the same way
+			// (alu_pre recomputes the same temporaries). Spend the slice now
+			// instead of decoding the instruction once per cycle. A stall that
+			// halted the part keeps the per-cycle path, which stops short.
+			if(!m_halted) {
+				m_icount = 0;
+				break;
+			}
+#endif
 		}
 		m_icount--;
 	}

@@ -365,6 +365,24 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
 #endif
 
     m_vertex_count = static_cast<u32>(m_frame_geometry.vertices.size());
+#ifdef SM2_ARCADE1UP
+    // Uploaded in draw_polygons(), after main.cpp has started emulating the
+    // next frame: this reads only m_frame_geometry, and the cabinet's driver
+    // spends real CPU time on vertex uploads.
+    m_upload_pending = true;
+}
+
+void Poly3DPass::upload_geometry()
+{
+    m_upload_pending = false;
+    if (m_vertex_count != 0) {
+        m_vertex_buffer.write(m_frame_geometry.vertices.data(),
+                              static_cast<usize>(m_vertex_count) * sizeof(render::Vertex));
+        m_polygon_buffer.write(m_frame_geometry.polygons.data(),
+                               m_frame_geometry.polygons.size() * sizeof(render::PolyParams));
+        // No geometry buffer: the cabinet's polygon.frag does not walk the ring.
+    }
+#else
     if (m_vertex_count != 0) {
         m_vertex_buffer.write(m_frame_geometry.vertices.data(),
                               static_cast<usize>(m_vertex_count) * sizeof(render::Vertex));
@@ -373,6 +391,7 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
         m_geometry_buffer.write(m_frame_geometry.geometry.data(),
                                 m_frame_geometry.geometry.size() * sizeof(render::PolyGeom));
     }
+#endif
 }
 
 void Poly3DPass::draw_polygons()
@@ -386,6 +405,11 @@ void Poly3DPass::draw_polygons()
     if (m_vertex_count == 0) {
         return;
     }
+#ifdef SM2_ARCADE1UP
+    if (m_upload_pending) {
+        upload_geometry();
+    }
+#endif
 
     // polygon.{vert,frag}'s shared Push block under std140.
     struct PushBlock {
