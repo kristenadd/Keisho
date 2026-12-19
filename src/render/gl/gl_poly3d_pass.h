@@ -167,6 +167,8 @@ private:
     };
     std::shared_ptr<Pretriangulated> m_pre = std::make_shared<Pretriangulated>();
     bool m_upload_pending = false;
+    std::vector<u32> m_texture_words;  ///< both sheets, copied before the next frame starts
+    bool             m_texture_upload_pending = false;
     void upload_geometry();
     void draw_depth_ordered();
 #endif

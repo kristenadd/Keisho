@@ -229,6 +229,26 @@ void Poly3DPass::refresh_machine_data(const hw::Model2MachineBase& machine,
                                       const hw::Model2Video&       video)
 {
     if (m_texture_generation != machine.texture_generation()) {
+#ifdef SM2_ARCADE1UP
+        // Only the copy needs the machine: it is all that happens before
+        // main.cpp starts the next frame. The upload and the GPU decode wait
+        // for draw_polygons(). The attract loop reloads textures in bursts of
+        // dozens a second, which cost the cabinet whole frames done here.
+        if (!is_gl41()) {
+            m_texture_words.resize(static_cast<usize>(kSheetWords) * 2);
+            for (int sheet = 0; sheet < 2; ++sheet) {
+                const std::span<const u32> source = machine.texture_ram(sheet);
+                const usize count = std::min<usize>(kSheetWords, source.size());
+                u32* out = m_texture_words.data() + static_cast<usize>(sheet) * kSheetWords;
+                std::memcpy(out, source.data(), count * sizeof(u32));
+                std::fill(out + count, out + kSheetWords, 0u);
+            }
+            m_texture_upload_pending = true;
+            m_texture_generation     = machine.texture_generation();
+        }
+    }
+    if (m_texture_generation != machine.texture_generation()) {
+#endif
         // Only the low half of each two-megabyte window is addressable by the
         // texel arithmetic, as in the Vulkan pass.
         std::vector<u32> words(static_cast<usize>(kSheetWords) * 2, 0);
@@ -417,6 +437,13 @@ void Poly3DPass::upload_geometry()
 
 void Poly3DPass::draw_polygons()
 {
+#ifdef SM2_ARCADE1UP
+    if (m_texture_upload_pending) {
+        m_texture_upload_pending = false;
+        m_sheets_buffer.write(m_texture_words.data(), m_texture_words.size() * sizeof(u32));
+        decode_textures();
+    }
+#endif
     // Runs between draw_below() and draw_above(), blending straight onto the
     // below-tilemap already in the framebuffer, so colour is not cleared.
     ClearStencil(0);

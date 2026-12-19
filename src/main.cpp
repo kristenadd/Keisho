@@ -3642,6 +3642,13 @@ int main(int argc, char** argv)
                     && !options.profile && !options.config.rewind && !texture_dumper
                     && !return_to_picker_requested) {
                     input.poll(&machine_any->inputs(), loaded->game);
+                    if (options.coin_at != 0) {
+                        // --coin-at's presses, for the frame about to run.
+                        const osd::Input::ScriptedPress press = osd::Input::scripted_press(
+                            frames_presented + 1, options.coin_at, loaded->game.start1_bit);
+                        machine_any->inputs().in0 &= static_cast<u8>(~press.in0);
+                        machine_any->inputs().in1 &= static_cast<u8>(~press.in1);
+                    }
                     emulate_ahead.launch([machine_any] { machine_any->run_frame(); });
                     frame_ahead = true;
                 }
