@@ -334,6 +334,9 @@ void Model2Original::reset()
     m_render_shown.clear();
     // No consumer result matches the cleared list.
     m_geo_shown_job = ++m_geo_job;
+    m_compose_worker.wait();
+    m_layers_shown = -1;
+    m_layer_job    = false;
 #endif
 
     m_copro_debt    = 0;
@@ -529,6 +532,15 @@ void Model2Original::service_timers()
 
 void Model2Original::on_vblank_start()
 {
+#ifdef SM2_ARCADE1UP
+    // The last vblank's compose reads the tile RAM latched there: finish it
+    // before latching again, and show what it made.
+    m_compose_worker.wait();
+    if (m_layer_job) {
+        m_layers_shown = m_layer_write;
+        m_layer_write ^= 1;
+    }
+#endif
     if (m_video.latch_tile_ram()) ++m_tile_generation;
     // Bit 0 of the video control register selects 30 Hz geometry; odd frames
     // show the previous result again.
@@ -561,6 +573,25 @@ void Model2Original::on_vblank_start()
 #endif
     }
 
+#ifdef SM2_ARCADE1UP
+    // This frame's tilemap layers, from the tile RAM latched above: every
+    // frame, also when the geometry runs at 30 Hz.
+    {
+        if (m_palette_dirty) {
+            m_video.refresh_pens();
+            m_palette_dirty = false;
+        }
+        m_video.prepare_compose();
+        const std::span<const u32> pens = m_video.pens();
+        m_layer_pens.assign(pens.begin(), pens.end());
+        const usize pair = static_cast<usize>(m_layer_write);
+        m_compose_worker.launch([this, pair, mask_hidden = m_video.window_mask_a_hidden()] {
+            m_video.compose_into(m_video.tile_ram_shown(), mask_hidden, m_layer_pens,
+                                 m_layer_below[pair], m_layer_above[pair], m_layer_front[pair]);
+        });
+        m_layer_job = true;
+    }
+#endif
     raise_interrupt(1u << 0);
     // Steps the link ring protocol, after the geometry pass and interrupt as in MAME.
     m_comm.vblank();

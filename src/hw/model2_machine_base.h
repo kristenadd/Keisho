@@ -100,6 +100,14 @@ public:
     [[nodiscard]] virtual bool has_geometry_consumer() const { return false; }
     /// The job number of the list render_list() returns.
     [[nodiscard]] virtual u64 shown_geometry_job() const { return 0; }
+
+    /// Tilemap layers composed on the CPU for the frame render_list() belongs
+    /// to, instead of the GPU compose; false if there are none yet.
+    [[nodiscard]] virtual bool cpu_layers(std::span<const u32>* /*below*/,
+                                          std::span<const u32>* /*above*/) const
+    {
+        return false;
+    }
 #endif
 
     /// Draw the scenery to the edge of the course, where a game supports it.

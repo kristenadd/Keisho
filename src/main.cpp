@@ -3466,8 +3466,18 @@ int main(int argc, char** argv)
             const bool cpu_tilemap =
                 machine_iface
                 && (machine_iface->needs_cpu_tilemap() || !backend->capabilities().compute_shaders);
-            const bool use_gpu_tilemap =
-                machine_iface && !use_software_renderer && !render_test && !cpu_tilemap;
+#ifdef SM2_ARCADE1UP
+            // Layers the machine composed on its own core (a frame-late Model 2):
+            // uploaded rather than composed on the cabinet's busy GPU.
+            std::span<const u32> machine_below;
+            std::span<const u32> machine_above;
+            const bool machine_layers = machine_iface && !use_software_renderer && !render_test
+                                     && machine_iface->cpu_layers(&machine_below, &machine_above);
+#else
+            constexpr bool machine_layers = false;
+#endif
+            const bool use_gpu_tilemap = machine_iface && !use_software_renderer && !render_test
+                                      && !cpu_tilemap && !machine_layers;
 
             // Whether the CPU tilemap composite must run: whenever something reads
             // video.below()/above() directly.
@@ -3540,7 +3550,9 @@ int main(int argc, char** argv)
                 // own on its offscreen target.
                 {
                     auto scope = core::maybe_scope(stage_tilemap_upload, profile_sample);
-                    if (use_gpu_tilemap) {
+                    if (machine_layers) {
+                        // Uploaded once the next frame is under way (below).
+                    } else if (use_gpu_tilemap) {
                         backend->compute_tilemap(*machine_iface, video);
                     } else {
                         backend->upload_tilemap(video.below(), video.above());
@@ -3632,6 +3644,10 @@ int main(int argc, char** argv)
                     input.poll(&machine_any->inputs(), loaded->game);
                     emulate_ahead.launch([machine_any] { machine_any->run_frame(); });
                     frame_ahead = true;
+                }
+                // The machine's layers stay put until the vblank after next.
+                if (machine_layers) {
+                    backend->upload_tilemap(machine_below, machine_above);
                 }
 #endif
                 backend->composite_native_frame(background, skip_3d);

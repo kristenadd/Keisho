@@ -171,6 +171,16 @@ public:
     }
     [[nodiscard]] bool has_geometry_consumer() const override { return bool(m_geo_consumer); }
     [[nodiscard]] u64 shown_geometry_job() const override { return m_geo_shown_job; }
+    [[nodiscard]] bool cpu_layers(std::span<const u32>* below,
+                                  std::span<const u32>* above) const override
+    {
+        if (m_layers_shown < 0) {
+            return false;
+        }
+        *below = m_layer_below[static_cast<usize>(m_layers_shown)];
+        *above = m_layer_above[static_cast<usize>(m_layers_shown)];
+        return true;
+    }
 #endif
     [[nodiscard]] const RenderList& render_list() const override
     {
@@ -490,6 +500,18 @@ private:
     u64               m_geo_shown_job = 0;  ///< the job m_render_shown came from
     mutable GeometryConsumer m_geo_consumer;
     mutable GeoWorker m_geo_worker;
+
+    /// The tilemap layers, composed at each vblank on their own core from the
+    /// tile RAM latched there, into the pair not being shown; the GPU, short
+    /// of time on the cabinet, only uploads them (cpu_layers).
+    std::array<std::vector<u32>, 2> m_layer_below;
+    std::array<std::vector<u32>, 2> m_layer_above;
+    std::array<std::vector<u8>, 2>  m_layer_front;
+    std::vector<u32>                m_layer_pens;
+    int                             m_layer_write  = 0;   ///< pair the job fills
+    int                             m_layers_shown = -1;  ///< pair cpu_layers() gives
+    bool                            m_layer_job    = false;
+    mutable GeoWorker               m_compose_worker;
     void geo_wait() const { m_geo_worker.wait(); }
 #else
     void geo_wait() const {}
