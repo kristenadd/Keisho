@@ -27,11 +27,18 @@
 #include <mutex>
 #include <thread>
 
+#if defined(__ANDROID__)
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
 namespace sm2::hw {
 
 class GeoWorker {
 public:
-    GeoWorker() : m_thread([this] { main(); }) {}
+    /// `nice`, on Android, raises (negative) or lowers the thread's priority:
+    /// the cabinet's four cores carry more busy threads than that.
+    explicit GeoWorker(int nice = 0) : m_nice(nice), m_thread([this] { main(); }) {}
     ~GeoWorker()
     {
         {
@@ -65,6 +72,11 @@ public:
 private:
     void main()
     {
+#if defined(__ANDROID__)
+        if (m_nice != 0) {
+            setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), m_nice);
+        }
+#endif
         std::unique_lock<std::mutex> lock(m_mutex);
         for (;;) {
             m_cv.wait(lock, [&] { return m_quit || (m_busy && m_job); });
@@ -86,6 +98,7 @@ private:
     std::function<void()>           m_job;
     bool                            m_busy = false;
     bool                            m_quit = false;
+    int                             m_nice = 0;
     std::thread                     m_thread;
 };
 

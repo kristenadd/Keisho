@@ -22,6 +22,11 @@
 #include <algorithm>
 #include <chrono>
 
+#if defined(__ANDROID__)
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
 #  include <immintrin.h>
 #endif
@@ -232,6 +237,10 @@ void SoundLink::reply(u8 value)
 
 void SoundLink::board_main()
 {
+#if defined(__ANDROID__)
+    // A board that falls kReplyDelay lines behind stalls the emulation thread.
+    setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -10);
+#endif
     u64 line = m_done.load();
     for (;;) {
         u64 published = m_published.load(std::memory_order_acquire);

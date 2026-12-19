@@ -2824,7 +2824,9 @@ int main(int argc, char** argv)
         // composited, presented and paced (see the launch before
         // composite_native_frame). Joined at the top of each iteration, so
         // nothing else ever touches the machine while it runs.
-        hw::GeoWorker emulate_ahead;
+        // The emulation thread is the frame's critical path: ahead of the
+        // geometry and tilemap workers it shares the cores with.
+        hw::GeoWorker emulate_ahead(-10);
         bool          frame_ahead = false;  ///< the next run_frame() is already done
 #endif
         while (running) {
