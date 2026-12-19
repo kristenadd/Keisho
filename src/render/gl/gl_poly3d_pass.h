@@ -163,6 +163,7 @@ private:
         std::array<render::TriangulatedFrame, 2> frames;
         std::array<std::atomic<u64>, 2>          job{};
         std::atomic<bool>                        blend{false};
+        std::atomic<bool>                        depth_ordered{false};  ///< runs grouped (draw_depth_ordered)
         bool                                     warned = false;  ///< worker-only
     };
     std::shared_ptr<Pretriangulated> m_pre = std::make_shared<Pretriangulated>();

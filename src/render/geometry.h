@@ -181,7 +181,8 @@ constexpr u32 kMaxPolygons = 1 << 15;
                                             const hw::Model2Video&       video,
                                             bool*                        warned,
                                             TextureReplacements*         replacements = nullptr,
-                                            bool                         blend_translucency = false);
+                                            bool                         blend_translucency = false,
+                                            bool                         depth_ordered = false);
 
 #ifdef SM2_ARCADE1UP
 /// triangulate() of a given list, with the 3D palette from `polygon_palette`
@@ -190,7 +191,8 @@ constexpr u32 kMaxPolygons = 1 << 15;
 [[nodiscard]] TriangulatedFrame triangulate_list(const hw::RenderList& list,
                                                  std::span<const u16>  polygon_palette,
                                                  bool*                 warned,
-                                                 bool                  blend_translucency);
+                                                 bool                  blend_translucency,
+                                                 bool                  depth_ordered);
 #endif
 
 /// A backend-neutral rectangle in window pixels: a Vulkan `VkViewport`'s twin.

@@ -138,7 +138,8 @@ namespace {
 /// `describe(poly)`, which also applies any texture replacement.
 template <class Describe>
 TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& describe,
-                                   bool* warned, bool blend_translucency)
+                                   bool* warned, bool blend_translucency,
+                                   [[maybe_unused]] bool depth_ordered)
 {
     TriangulatedFrame frame;
 
@@ -248,9 +249,11 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
 
         const bool can_early = (params.flags & (kFlagChecker | kFlagTranslucent)) == 0;
 #ifdef SM2_ARCADE1UP
+        if (depth_ordered) {
         // Alternating opaque and discarding runs in list order cost the
         // cabinet's Mali driver ~400 draws and ~170 program switches a frame in
-        // Daytona USA. Here the two kinds go to separate run lists.
+        // Daytona USA. With the depth-buffer fill mask, drawing order does not
+        // matter, so the two kinds go to separate run lists.
         std::vector<Vertex>& out_vertices = can_early ? frame.vertices : alpha_vertices;
         std::vector<Batch>&  out_batches  = can_early ? frame.batches : alpha_batches;
         if (out_batches.empty() || out_batches.back().scissor.x != scissor.x
@@ -264,7 +267,10 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
         out_batches.back().vertex_count =
             static_cast<u32>(out_vertices.size()) - out_batches.back().first_vertex;
         ++frame.drawn_polygons;
-#else
+        continue;
+        }
+#endif
+
         // A new batch starts on a scissor or can_early change, so batches stay
         // in list order for the order-based fill mask.
         if (frame.batches.empty() || frame.batches.back().scissor.x != scissor.x
@@ -281,7 +287,6 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
         frame.batches.back().vertex_count =
             static_cast<u32>(frame.vertices.size()) - frame.batches.back().first_vertex;
         ++frame.drawn_polygons;
-#endif
     }
 
 #ifdef SM2_ARCADE1UP
@@ -318,7 +323,8 @@ TriangulatedFrame triangulate(const hw::Model2MachineBase* machine,
                               const hw::Model2Video&       video,
                               bool*                        warned,
                               TextureReplacements*         replacements,
-                              bool                         blend_translucency)
+                              bool                         blend_translucency,
+                              bool                         depth_ordered)
 {
     if (machine == nullptr) {
         return TriangulatedFrame{};
@@ -338,14 +344,15 @@ TriangulatedFrame triangulate(const hw::Model2MachineBase* machine,
             }
             return params;
         },
-        warned, blend_translucency);
+        warned, blend_translucency, depth_ordered);
 }
 
 #ifdef SM2_ARCADE1UP
 TriangulatedFrame triangulate_list(const hw::RenderList&  list,
                                    std::span<const u16>   polygon_palette,
                                    bool*                  warned,
-                                   bool                   blend_translucency)
+                                   bool                   blend_translucency,
+                                   bool                   depth_ordered)
 {
     // Model2Video::polygon_colour_components over a copy of the 3D palette.
     const auto colour = [&](u32 base) -> u32 {
@@ -359,7 +366,7 @@ TriangulatedFrame triangulate_list(const hw::RenderList&  list,
     };
     return triangulate_with(
         list, [&](const hw::RenderPolygon& poly) { return describe_polygon_with(poly, colour); },
-        warned, blend_translucency);
+        warned, blend_translucency, depth_ordered);
 }
 #endif
 

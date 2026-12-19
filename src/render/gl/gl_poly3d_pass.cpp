@@ -376,13 +376,15 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
     bool pretriangulated = false;
     if (machine != nullptr && machine->pipelined_3d() && !m_atlas_live) {
         m_pre->blend.store(m_blend_translucency, std::memory_order_relaxed);
+        m_pre->depth_ordered.store(m_polygon_program_prepass != 0, std::memory_order_relaxed);
         if (!machine->has_geometry_consumer()) {
             machine->set_geometry_consumer(
                 [pre = m_pre](const hw::RenderList& list, std::span<const u16> palette, u64 job) {
                     const usize slot = static_cast<usize>(job & 1);
                     pre->job[slot].store(~u64{0}, std::memory_order_relaxed);
                     pre->frames[slot] = render::triangulate_list(
-                        list, palette, &pre->warned, pre->blend.load(std::memory_order_relaxed));
+                        list, palette, &pre->warned, pre->blend.load(std::memory_order_relaxed),
+                        pre->depth_ordered.load(std::memory_order_relaxed));
                     pre->job[slot].store(job, std::memory_order_release);
                 });
         }
@@ -397,7 +399,8 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
     if (!pretriangulated) {
         m_frame_geometry = render::triangulate(machine, video, &m_capacity_warned,
                                                m_atlas_live ? m_replacements : nullptr,
-                                               m_blend_translucency);
+                                               m_blend_translucency,
+                                               m_polygon_program_prepass != 0);
     }
 #else
     m_frame_geometry = render::triangulate(machine, video, &m_capacity_warned,
