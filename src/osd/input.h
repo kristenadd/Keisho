@@ -52,6 +52,16 @@ class WheelForce;
 /// control is pressed if any device presses it.
 class Input {
 public:
+#ifdef SM2_ARCADE1UP
+    /// Hold a key down as if pressed, whatever the keyboard says (the
+    /// KEISHO_UI_PIPE scripting hook in main.cpp).
+    void set_forced_key(SDL_Scancode scancode, bool down)
+    {
+        if (static_cast<usize>(scancode) < m_forced_keys.size()) {
+            m_forced_keys[static_cast<usize>(scancode)] = down;
+        }
+    }
+#endif
     /// Cabinet player positions. Model 2A wires two.
     static constexpr u32 kPlayers = 2;
 
@@ -440,6 +450,12 @@ public:
     void set_suppress_touch_pointer(bool suppress) { m_virtual.suppress_pointer = suppress; }
 
 private:
+#ifdef SM2_ARCADE1UP
+    std::array<bool, SDL_SCANCODE_COUNT> m_forced_keys{};
+    mutable std::array<bool, SDL_SCANCODE_COUNT> m_merged_keys{};
+#endif
+    /// SDL_GetKeyboardState(), with any forced keys held down.
+    const bool* keyboard_state(int* count) const;
     /// One open gamepad and the player it drives.
     struct Pad {
         SDL_Gamepad*   handle = nullptr;

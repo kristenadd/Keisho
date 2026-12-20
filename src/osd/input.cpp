@@ -455,6 +455,22 @@ void Input::shutdown()
     }
 }
 
+const bool* Input::keyboard_state(int* count) const
+{
+    const bool* keys = SDL_GetKeyboardState(count);
+#ifdef SM2_ARCADE1UP
+    if (keys != nullptr) {
+        const usize n = std::min(static_cast<usize>(*count), m_merged_keys.size());
+        for (usize i = 0; i < n; ++i) {
+            m_merged_keys[i] = keys[i] || m_forced_keys[i];
+        }
+        *count = static_cast<int>(n);
+        return m_merged_keys.data();
+    }
+#endif
+    return keys;
+}
+
 void Input::handle_event(const SDL_Event& event)
 {
     switch (event.type) {
@@ -2368,7 +2384,7 @@ void Input::gather_lightguns(hw::Inputs* inputs, const rom::GameSpec& game) cons
             }
             // Keyboard aim only for player one (arrows), so it does not fight P2.
             int         key_count = 0;
-            const bool* keys      = SDL_GetKeyboardState(&key_count);
+            const bool* keys      = keyboard_state(&key_count);
             if (player == 0 && keys != nullptr) {
                 const auto kd = [&](SDL_Scancode sc) {
                     return static_cast<int>(sc) < key_count && keys[sc];
@@ -2594,7 +2610,7 @@ void Input::poll(hw::Inputs* inputs, const rom::GameSpec& game) const
     const bool is_skytgt = game.name == "skytargt" || game.parent == "skytargt";
 
     int         key_count = 0;
-    const bool* keys      = SDL_GetKeyboardState(&key_count);
+    const bool* keys      = keyboard_state(&key_count);
     if (keys != nullptr) {
         gather_keys(&ports[0], keys, key_count, kOperatorKeys);
         // These fly or steer on the arrows' analog driver and keep their own

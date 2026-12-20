@@ -26,3 +26,17 @@ adb pull $F/keisho-<attract pid>.profraw attract.profraw
 $NDK/toolchains/llvm/prebuilt/*/bin/llvm-profdata merge \
     -weighted-input=2,race.profraw -weighted-input=1,attract.profraw -o keisho.profdata
 ```
+
+## Game settings (free play, USA, difficulty)
+
+`settings/<game>/<difficulty>/` holds the NVRAM each racing game's test menu
+writes, set to free play and USA, with attract sound on, one folder per
+difficulty the game offers. On the cabinet the same folders are in
+`/sdcard/Android/data/io.github.keisho_emu.keisho/files/settings/`, and NORMAL
+is installed in `files/saves/`. To change a game's difficulty, stop Keisho and
+copy the two files of the difficulty you want over the ones in `files/saves/`:
+
+    adb shell am force-stop io.github.keisho_emu.keisho
+    adb shell 'cd /sdcard/Android/data/io.github.keisho_emu.keisho/files && cp settings/daytona/hard/* saves/'
+
+Keisho writes the saves back when it quits, so copy them while it is stopped.

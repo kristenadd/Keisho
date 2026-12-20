@@ -2850,6 +2850,63 @@ int main(int argc, char** argv)
                 apply_input_background(input_background);
             }
 
+#ifdef SM2_ARCADE1UP
+            // KEISHO_UI_PIPE=<file>: lines appended to it while Keisho runs,
+            // "<key> [hold_ms]" (an SDL key name) or "quit". The key is held
+            // for the game's input polling and sent as events for Keisho's own
+            // hotkeys (F12 takes a screenshot). For driving test menus from a
+            // script.
+            {
+                static const char* pipe_path = std::getenv("KEISHO_UI_PIPE");
+                static long        pipe_read = 0;
+                struct Held {
+                    SDL_Scancode sc;
+                    SDL_Keycode  key;
+                    u64          until;
+                };
+                static std::vector<Held> held;
+                const u64 now = SDL_GetTicksNS();
+                for (auto it = held.begin(); it != held.end();) {
+                    if (now >= it->until) {
+                        input.set_forced_key(it->sc, false);
+                        SDL_Event up{};
+                        up.type = SDL_EVENT_KEY_UP;
+                        up.key.windowID = SDL_GetWindowID(window.handle());
+                        up.key.key = it->key; up.key.scancode = it->sc; up.key.down = false;
+                        SDL_PushEvent(&up);
+                        it = held.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+                if (pipe_path != nullptr && pipe_path[0] != '\0') {
+                    if (std::FILE* f = std::fopen(pipe_path, "rb")) {
+                        std::fseek(f, pipe_read, SEEK_SET);
+                        char line[128];
+                        while (std::fgets(line, sizeof(line), f) != nullptr) {
+                            const usize len = std::strlen(line);
+                            if (len == 0 || line[len - 1] != '\n') break;  // partial line
+                            pipe_read += static_cast<long>(len);
+                            char name[64] = {};
+                            unsigned hold_ms = 150;
+                            if (std::sscanf(line, "%63s %u", name, &hold_ms) < 1) continue;
+                            if (std::strcmp(name, "quit") == 0) { running = false; continue; }
+                            const SDL_Keycode key = SDL_GetKeyFromName(name);
+                            if (key == SDLK_UNKNOWN) { SM2_WARN("KEISHO_UI_PIPE: unknown key '%s'", name); continue; }
+                            const SDL_Scancode sc = SDL_GetScancodeFromKey(key, nullptr);
+                            input.set_forced_key(sc, true);
+                            SDL_Event down{};
+                            down.type = SDL_EVENT_KEY_DOWN;
+                            down.key.windowID = SDL_GetWindowID(window.handle());
+                            down.key.key = key; down.key.scancode = sc; down.key.down = true;
+                            SDL_PushEvent(&down);
+                            held.push_back({sc, key, now + static_cast<u64>(hold_ms) * 1'000'000ULL});
+                        }
+                        std::fclose(f);
+                    }
+                }
+            }
+#endif
             // Scripted key presses due now (KEISHO_UI_SCRIPT): a press and a
             // release, through the same queue as the keyboard's.
             for (ScriptedKey& scripted : scripted_keys) {
