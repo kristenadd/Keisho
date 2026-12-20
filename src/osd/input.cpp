@@ -865,6 +865,17 @@ float Input::pedal_travel(int axis, bool invert, bool half) const
 }
 
 #ifdef SM2_ARCADE1UP
+bool Input::cabinet_readout(int* wheel, int* gas, int* brake) const
+{
+    if (m_cabinet == nullptr) {
+        return false;
+    }
+    *wheel = static_cast<int>(std::lround((m_cabinet->steer() - 0.5f) * 240.0f));
+    *gas   = static_cast<int>(std::lround(m_cabinet->gas() * 100.0f));
+    *brake = static_cast<int>(std::lround(m_cabinet->brake() * 100.0f));
+    return true;
+}
+
 bool Input::sample_cabinet_channel(const rom::AnalogChannel& channel, u8* out) const
 {
     if (m_cabinet == nullptr) {
@@ -897,6 +908,15 @@ bool Input::sample_cabinet_channel(const rom::AnalogChannel& channel, u8* out) c
                                     : 0.5f + std::copysign(past / (0.5f - dead), off) * 0.5f;
         }
         fraction = std::clamp(fraction, 0.0f, 1.0f);
+        // The cabinet's wheel turns a third of a turn each way (about 240
+        // degrees lock to lock), mapped straight onto the game's full lock,
+        // and Daytona's steering is quick about centre on it. Blend in a cubic
+        // about centre: slope (1 - k) there, full lock still at the ends.
+        const float k = static_cast<float>(m_wheel_settings.cabinet_curve) / 100.0f;
+        if (k > 0.0f) {
+            const float x = 2.0f * fraction - 1.0f;
+            fraction = 0.5f + 0.5f * (x * (1.0f - k) + k * x * x * x);
+        }
         const u8 value = static_cast<u8>(static_cast<float>(channel.minimum) + fraction * span + 0.5f);
         *out = channel.reverse ? static_cast<u8>(channel.maximum - (value - channel.minimum)) : value;
         return true;
@@ -3073,19 +3093,53 @@ void Input::poll(hw::Inputs* inputs, const rom::GameSpec& game) const
     }
 
     // The cabinet's own buttons, player one: LIVE is the coin, START the
-    // start, VIEW the first view/VR button. The shifter is the gearbox's, below.
+    // start. VIEW steps through a title's view buttons (Daytona's VR1..4,
+    // Indy 500's two), one a press, or is its only view button. START and LIVE
+    // held together leave the game. The shifter is the gearbox's, below.
 #ifdef SM2_ARCADE1UP
     const u16 cabinet_buttons = m_cabinet != nullptr ? m_cabinet->buttons() : 0;
-    if (cabinet_buttons != 0) {
-        const u8 start_bit = game.start1_bit != 0 ? game.start1_bit : kStart1;
-        if ((cabinet_buttons & ArcadeCabinet::kLive) != 0)  ports[0] &= static_cast<u8>(~kCoin1);
-        if ((cabinet_buttons & ArcadeCabinet::kStart) != 0) ports[0] &= static_cast<u8>(~start_bit);
-        if ((cabinet_buttons & ArcadeCabinet::kView) != 0) {
-            const auto [port, bit] = game.wheel_button_bits[0];
+    if (m_cabinet != nullptr) {
+        const bool start = (cabinet_buttons & ArcadeCabinet::kStart) != 0;
+        const bool view  = (cabinet_buttons & ArcadeCabinet::kView) != 0;
+        const bool live  = (cabinet_buttons & ArcadeCabinet::kLive) != 0;
+        const auto press = [&](usize index) {
+            const auto [port, bit] = game.wheel_button_bits[index];
             if (port < 3) {
                 ports[port] &= static_cast<u8>(~bit);
             }
+        };
+        if (start && live) {
+            // Neither reaches the game while held together; half a second of
+            // both asks to leave.
+            if (++m_cab_exit_frames == kCabinetExitFrames) {
+                m_cab_exit_requested.store(true, std::memory_order_relaxed);
+            }
+        } else {
+            m_cab_exit_frames = 0;
+            const u8 start_bit = game.start1_bit != 0 ? game.start1_bit : kStart1;
+            if (live)  ports[0] &= static_cast<u8>(~kCoin1);
+            if (start) ports[0] &= static_cast<u8>(~start_bit);
         }
+
+        const usize views = game.vr_button_count;
+        if (views >= 2) {
+            if (view && !m_cab_view_held) {
+                if (m_cab_view_game != game.name) {
+                    m_cab_view_game = game.name;
+                    m_cab_view_next = 0;
+                }
+                m_cab_view_active = m_cab_view_next % views;
+                m_cab_view_next   = (m_cab_view_active + 1) % views;
+                m_cab_view_frames = kCabinetViewPressFrames;
+            }
+            if (m_cab_view_frames > 0) {
+                --m_cab_view_frames;
+                press(m_cab_view_active);
+            }
+        } else if (view) {
+            press(0);
+        }
+        m_cab_view_held = view;
     }
 #endif
 
@@ -3156,8 +3210,16 @@ void Input::poll(hw::Inputs* inputs, const rom::GameSpec& game) const
         const auto down = [&](SDL_Scancode sc) {
             return static_cast<int>(sc) < key_count && keys[sc];
         };
+#ifdef SM2_ARCADE1UP
+        // No arrow-key steering on the cabinet: its wheel sends D-pad
+        // left/right (as these keys) once turned far enough, which would
+        // steer to full lock over the real wheel.
+        const bool kleft  = false;
+        const bool kright = false;
+#else
         const bool kleft  = down(SDL_SCANCODE_LEFT);
         const bool kright = down(SDL_SCANCODE_RIGHT);
+#endif
         const bool kup    = down(SDL_SCANCODE_UP);
         const bool kdown  = down(SDL_SCANCODE_DOWN);
         const bool kgas   = down(SDL_SCANCODE_LCTRL);
@@ -3656,8 +3718,10 @@ void Input::poll(hw::Inputs* inputs, const rom::GameSpec& game) const
 #ifdef SM2_ARCADE1UP
         if (m_cabinet != nullptr) {
             sequential = true;
-            step((cabinet_buttons & ArcadeCabinet::kShiftUp) != 0,
-                 (cabinet_buttons & ArcadeCabinet::kShiftDown) != 0,
+            // The cabinet's lever reads the other way round from the
+            // game's: pushed forward (ShiftUp) changes down.
+            step((cabinet_buttons & ArcadeCabinet::kShiftDown) != 0,
+                 (cabinet_buttons & ArcadeCabinet::kShiftUp) != 0,
                  &m_cab_gear_up_held, &m_cab_gear_down_held);
         }
 #endif
@@ -3701,8 +3765,8 @@ void Input::poll(hw::Inputs* inputs, const rom::GameSpec& game) const
         up   |= pad_role_held(0, Config::PadRole::GearUp);
         down |= pad_role_held(0, Config::PadRole::GearDown);
 #ifdef SM2_ARCADE1UP
-        up   |= (cabinet_buttons & ArcadeCabinet::kShiftUp) != 0;
-        down |= (cabinet_buttons & ArcadeCabinet::kShiftDown) != 0;
+        up   |= (cabinet_buttons & ArcadeCabinet::kShiftDown) != 0;  // reversed, as above
+        down |= (cabinet_buttons & ArcadeCabinet::kShiftUp) != 0;
 #endif
         if (m_wheel.handle != nullptr) {
             const int count = SDL_GetNumJoystickButtons(m_wheel.handle);
@@ -3723,6 +3787,20 @@ void Input::poll(hw::Inputs* inputs, const rom::GameSpec& game) const
 
     if (m_virtual.service) inputs->in0 &= static_cast<u8>(~kService);
     if (m_virtual.test)    inputs->in0 &= static_cast<u8>(~kTest);
+
+#ifdef SM2_ARCADE1UP
+    // The cabinet's wheel and pedals have the last word on the driving
+    // channels. Its wheel also sends Android D-pad left/right once turned far
+    // enough (for menus), which the keyboard and pad paths above would read
+    // as full lock and put over the real wheel.
+    if (m_cabinet != nullptr) {
+        for (usize channel = 0; channel < inputs->analog.size(); ++channel) {
+            if (u8 value = 0; sample_cabinet_channel(game.analog[channel], &value)) {
+                inputs->analog[channel] = value;
+            }
+        }
+    }
+#endif
 
     // What the game reads, for --log-level debug.
     for (usize channel = 0; channel < inputs->analog.size(); ++channel) {

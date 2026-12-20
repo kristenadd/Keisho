@@ -171,6 +171,9 @@ void apply_input_background(bool on)
     w.steer_degrees   = c.wheel_steer_degrees;
     w.lock_degrees    = c.wheel_lock_degrees;
     w.steer_deadzone  = c.wheel_steer_deadzone;
+#ifdef SM2_ARCADE1UP
+    w.cabinet_curve   = c.wheel_cabinet_curve;
+#endif
     w.rumble          = c.wheel_rumble;
     w.rumble_strength = c.wheel_rumble_strength;
     w.rumble_engine   = c.wheel_rumble_engine;
@@ -730,7 +733,16 @@ void print_usage()
     char stamp[32];
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
 
+#ifdef SM2_ARCADE1UP
+    // Several a second (KEISHO_UI_PIPE captures) must not overwrite each other.
+    std::filesystem::path path = std::filesystem::path(dir) / (game + "-" + stamp + ".png");
+    for (int n = 2; std::filesystem::exists(path, error); ++n) {
+        path = std::filesystem::path(dir) / (game + "-" + stamp + "-" + std::to_string(n) + ".png");
+    }
+    return path.string();
+#else
     return (std::filesystem::path(dir) / (game + "-" + stamp + ".png")).string();
+#endif
 }
 
 /// The key a game's per-game settings are stored under, shared by every revision.
@@ -1300,6 +1312,10 @@ int main(int argc, char** argv)
     options.config.input_background    = from_file.input_background;
     options.config.wheel_steer_degrees = from_file.wheel_steer_degrees;
     options.config.wheel_lock_degrees  = from_file.wheel_lock_degrees;
+#ifdef SM2_ARCADE1UP
+    options.config.wheel_cabinet_curve = from_file.wheel_cabinet_curve;
+    options.config.cabinet_input_overlay = from_file.cabinet_input_overlay;
+#endif
     options.config.wheel_rumble          = from_file.wheel_rumble;
     options.config.wheel_rumble_strength = from_file.wheel_rumble_strength;
     options.config.wheel_rumble_engine   = from_file.wheel_rumble_engine;
@@ -2887,9 +2903,19 @@ int main(int argc, char** argv)
                             const usize len = std::strlen(line);
                             if (len == 0 || line[len - 1] != '\n') break;  // partial line
                             pipe_read += static_cast<long>(len);
-                            char name[64] = {};
+                            // The key name may hold spaces ("Left Ctrl"); a
+                            // trailing number is the hold.
+                            std::string text(line, len - 1);
+                            while (!text.empty() && (text.back() == '\r' || text.back() == ' ')) text.pop_back();
                             unsigned hold_ms = 150;
-                            if (std::sscanf(line, "%63s %u", name, &hold_ms) < 1) continue;
+                            if (const usize sp = text.rfind(' '); sp != std::string::npos
+                                && sp + 1 < text.size()
+                                && text.find_first_not_of("0123456789", sp + 1) == std::string::npos) {
+                                hold_ms = static_cast<unsigned>(std::strtoul(text.c_str() + sp + 1, nullptr, 10));
+                                text.resize(sp);
+                            }
+                            if (text.empty()) continue;
+                            const char* name = text.c_str();
                             if (std::strcmp(name, "quit") == 0) { running = false; continue; }
                             const SDL_Keycode key = SDL_GetKeyFromName(name);
                             if (key == SDLK_UNKNOWN) { SM2_WARN("KEISHO_UI_PIPE: unknown key '%s'", name); continue; }
@@ -3107,6 +3133,13 @@ int main(int argc, char** argv)
             // out of the game.
             const osd::Input::PadShortcuts pad_shortcuts =
                 input.update_pad_shortcuts(options.config.pad_shortcuts);
+#ifdef SM2_ARCADE1UP
+            // The cabinet's START + LIVE: close Keisho, back to the cabinet's
+            // launcher, never the game list.
+            if (input.take_cabinet_exit()) {
+                running = false;
+            }
+#endif
             if (pad_shortcuts.exit) {
                 // As Esc: back to the games when there are some, else quit.
                 if (can_return_to_picker && machine_any != nullptr) {

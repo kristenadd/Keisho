@@ -27,6 +27,7 @@
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <span>
 #include <string>
@@ -128,6 +129,9 @@ public:
         u32  steer_degrees = 270;
         u32  lock_degrees  = 240;  ///< physical rotation for full game lock.
         u32  steer_deadzone = 0;   ///< percent of travel about centre read as centre.
+#ifdef SM2_ARCADE1UP
+        u32  cabinet_curve  = 50;  ///< see Config::wheel_cabinet_curve.
+#endif
 
         /// Rumble in place of force feedback: the game's impacts, and with
         /// `rumble_engine` an engine hum from the throttle (Daytona streams no
@@ -197,6 +201,19 @@ public:
     {
         return !m_pads.empty() || m_wheel.handle != nullptr || cabinet_connected();
     }
+
+#ifdef SM2_ARCADE1UP
+    /// True once after START and LIVE were held together: leave the game.
+    [[nodiscard]] bool take_cabinet_exit()
+    {
+        return m_cab_exit_requested.exchange(false, std::memory_order_relaxed);
+    }
+
+    /// The cabinet's controls as read, for the on-screen readout: wheel
+    /// -120 (full left) .. +120 (full right), before the steering curve; gas
+    /// and brake 0 (released) .. 100 (floored). False without the cabinet.
+    [[nodiscard]] bool cabinet_readout(int* wheel, int* gas, int* brake) const;
+#endif
 
     /// True on a cabinet whose own wheel, pedals and buttons drive player one
     /// (see ArcadeCabinet); always false unless built with SM2_ARCADE1UP.
@@ -666,6 +683,16 @@ private:
     /// The cabinet shifter's edge state for the sequential gate.
     mutable bool m_cab_gear_up_held   = false;
     mutable bool m_cab_gear_down_held = false;
+    /// VIEW stepping through a title's view buttons, and START+LIVE to leave.
+    static constexpr u32 kCabinetViewPressFrames = 6;
+    static constexpr u32 kCabinetExitFrames      = 30;
+    mutable bool              m_cab_view_held     = false;
+    mutable usize             m_cab_view_next     = 0;
+    mutable usize             m_cab_view_active   = 0;
+    mutable u32               m_cab_view_frames   = 0;
+    mutable std::string       m_cab_view_game;
+    mutable u32               m_cab_exit_frames   = 0;
+    mutable std::atomic<bool> m_cab_exit_requested{false};
 #endif
 
     /// Latest per-player aim in game-image space, for the crosshair overlay.

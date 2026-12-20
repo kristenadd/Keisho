@@ -646,6 +646,11 @@ bool Gui::draw(Config& config, const std::vector<std::string>& gpu_names,
     if (config.show_fps) {
         draw_fps_overlay(measured_hz, renderer_label);
     }
+#ifdef SM2_ARCADE1UP
+    if (config.cabinet_input_overlay && input != nullptr) {
+        draw_cabinet_input_overlay(*input);
+    }
+#endif
 
     // A notification (state saved/loaded), top-centred, over gameplay.
     if (m_notify_seconds_left > 0.0f) {
@@ -4645,6 +4650,41 @@ void Gui::draw_fps_overlay(float measured_hz, const char* renderer_label)
     ImGui::End();
     ImGui::PopStyleVar();
 }
+
+#ifdef SM2_ARCADE1UP
+// The cabinet's wheel and pedals as read, top right, for checking the
+// controls against what the game does.
+void Gui::draw_cabinet_input_overlay(const Input& input)
+{
+    int wheel = 0;
+    int gas   = 0;
+    int brake = 0;
+    if (!input.cabinet_readout(&wheel, &gas, &brake)) {
+        return;
+    }
+    char text[64];
+    std::snprintf(text, sizeof(text), "W: %+4d  T: %3d  B: %3d", wheel, gas, brake);
+
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImVec2         padding{8.0F, 4.0F};
+    const ImVec2         text_size = ImGui::CalcTextSize("W: +120  T: 100  B: 100");
+    const ImVec2 window_size{text_size.x + padding.x * 2.0F, text_size.y + padding.y * 2.0F};
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - window_size.x - 10.0F,
+                                   viewport->WorkPos.y + 10.0F));
+    ImGui::SetNextWindowSize(window_size);
+    ImGui::SetNextWindowBgAlpha(0.55F);
+    constexpr ImGuiWindowFlags kFlags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
+        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing
+        | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+    if (ImGui::Begin("##CabinetInputOverlay", nullptr, kFlags)) {
+        ImGui::TextUnformatted(text);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // On-screen notification (transient toast, top-centred)

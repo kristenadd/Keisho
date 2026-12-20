@@ -1104,6 +1104,16 @@ bool load_config(const std::string& path, Config* out, std::vector<std::string>*
             if (!parse_u32(value, &out->wheel_steer_deadzone)) {
                 bad_value();
             }
+#ifdef SM2_ARCADE1UP
+        } else if (key == "cabinet_input_overlay") {
+            if (!parse_bool(value, &out->cabinet_input_overlay)) {
+                bad_value();
+            }
+        } else if (key == "wheel_cabinet_curve") {
+            if (!parse_u32(value, &out->wheel_cabinet_curve)) {
+                bad_value();
+            }
+#endif
         } else if (key == "wheel_steer_degrees") {
             if (!parse_u32(value, &out->wheel_steer_degrees)) {
                 bad_value();
@@ -1302,6 +1312,9 @@ bool load_config(const std::string& path, Config* out, std::vector<std::string>*
     out->virtual_gamepad_opacity = std::clamp(out->virtual_gamepad_opacity, 15u, 100u);
     out->virtual_gamepad_scale   = std::clamp(out->virtual_gamepad_scale, 60u, 150u);
     out->wheel_steer_deadzone  = std::min(out->wheel_steer_deadzone, 20u);
+#ifdef SM2_ARCADE1UP
+    out->wheel_cabinet_curve   = std::min(out->wheel_cabinet_curve, 90u);
+#endif
     if (out->outputs_network_port == 0 || out->outputs_network_port > 65535) {
         out->outputs_network_port = 8000;
     }
@@ -1405,6 +1418,10 @@ bool save_config(const std::string& path, const Config& config)
         << "wheel_steer_degrees = " << config.wheel_steer_degrees << "\n"
         << "wheel_lock_degrees = " << config.wheel_lock_degrees << "\n"
         << "wheel_steer_deadzone = " << config.wheel_steer_deadzone << "\n"
+#ifdef SM2_ARCADE1UP
+        << "wheel_cabinet_curve = " << config.wheel_cabinet_curve << "\n"
+        << "cabinet_input_overlay = " << bool_text(config.cabinet_input_overlay) << "\n"
+#endif
         << "wheel_steer_axis = " << config.wheel_steer_axis << "\n"
         << "wheel_accel_axis = " << config.wheel_accel_axis << "\n"
         << "wheel_brake_axis = " << config.wheel_brake_axis << "\n"

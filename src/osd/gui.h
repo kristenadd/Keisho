@@ -344,6 +344,9 @@ private:
     void               cancel_captures();
     void draw_dir_picker_popup(Config& config);
     void draw_fps_overlay(float measured_hz, const char* renderer_label);
+#ifdef SM2_ARCADE1UP
+    void draw_cabinet_input_overlay(const class Input& input);
+#endif
     void draw_notification();
     void draw_crosshairs(const Config& config, const class Input* input);
     void draw_calibration_markers(const class Input* input);

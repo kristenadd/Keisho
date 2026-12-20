@@ -174,7 +174,12 @@ struct Config {
 
     /// Model 1/2 picture brightness, 0..100: 50 is the arcade-fitted default,
     /// lower darker. Moves the colour ramp's black level. Live-switchable.
+    /// The Arcade1Up cabinet build defaults to 0, its owner's preference.
+#ifdef SM2_ARCADE1UP
+    u32 brightness = 0;
+#else
     u32 brightness = 50;
+#endif
 
     /// Model 3 picture brightness, 0..100: 50 is the hardware's own level,
     /// lower darker. Scales the output. Kept apart from Model 1/2's because the
@@ -272,6 +277,19 @@ struct Config {
     /// Wheel travel about centre that reads as centre, in percent of its
     /// range. Most wheels want none.
     u32 wheel_steer_deadzone = 0;
+
+#ifdef SM2_ARCADE1UP
+    /// Shows the cabinet's wheel and pedals as read, top right: W -120..+120,
+    /// T and B 0..100.
+    bool cabinet_input_overlay = true;
+
+    /// How much the Arcade1Up cabinet's wheel is softened about centre, 0..90
+    /// percent. 0 is linear, the wheel's lock-to-lock travel mapped straight
+    /// onto the game's; higher blends in a cubic curve, so small turns steer
+    /// less while full lock still reaches the game's full lock. At 50 the
+    /// centre turns half as quickly.
+    u32 wheel_cabinet_curve = 50;
+#endif
 
     /// Cabinet controls a wheel button can be bound to. Buttons 1..4 include a
     /// driving cabinet's VR view buttons; Menu is the emulator overlay; Gear1..4
