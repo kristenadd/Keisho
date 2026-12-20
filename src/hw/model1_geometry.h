@@ -152,7 +152,15 @@ private:
     u8                 m_hud_sides    = 0;  ///< bit 0 a HUD object moved left, bit 1 right
     u32                m_hud_hold     = 0;  ///< frames the spread HUD stays on
     bool               m_lens_changed = true;
+#ifdef SM2_ARCADE1UP
+    struct DepthIndex {
+        float z     = 0;
+        u32   index = 0;
+    };
+    std::vector<DepthIndex> m_order;
+#else
     std::vector<u32>   m_order;
+#endif
 
     // Per-render inputs.
     std::span<const u16> m_list;

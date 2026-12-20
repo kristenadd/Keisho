@@ -213,8 +213,21 @@ bool Model1::init(const rom::GameSpec& game, rom::RomSet roms)
     if (const auto it = kSoundGain.find(family); it != kSoundGain.end()) {
         m_m1audio.set_gain(it->second);
     }
+#ifdef SM2_ARCADE1UP
+    // The sound board runs on its own thread, a scanline at a time, trailing
+    // the host by SoundLink's reply delay. It also hands its samples over,
+    // which the cabinet build's M1Audio needs to be heard at all.
+    m_sound_link.configure([this](u32 cycles) { m_m1audio.run(cycles); },
+                           [this](u8 value) { m_m1audio.write_txd(value); },
+                           [this](u8 value) { m_uart.write_rxd(value); }, kVerticalTotal,
+                           [this] { m_m1audio.hand_over_samples(); });
+    m_uart.set_tx_handler([this](u8 value) { m_sound_link.send(value); });
+    m_m1audio.set_rxd_handler([this](u8 value) { m_sound_link.reply(value); });
+    m_sound_link.set_threaded(true);
+#else
     m_uart.set_tx_handler([this](u8 value) { m_m1audio.write_txd(value); });
     m_m1audio.set_rxd_handler([this](u8 value) { m_uart.write_rxd(value); });
+#endif
     m_uart.set_ready_handler([this] { sound_ready_w(); });
 
     SM2_INFO("model1: %s", game.title.c_str());
@@ -252,6 +265,15 @@ void Model1::reset()
 
     m_video.reset();
     m_tgp.reset();
+#ifdef SM2_ARCADE1UP
+    m_geo_worker.wait();
+    m_compose_worker.wait();
+    m_render_shown.polygons.clear();
+    m_overlay_shown.polygons.clear();
+    m_hud_spread_shown = false;
+    m_layers_shown     = -1;
+    m_layer_job        = false;
+#endif
     m_geometry.reset();
     m_render_list.clear();
     m_overlay_list.clear();
@@ -271,6 +293,9 @@ void Model1::reset()
     m_uart.configure(kPeripheralClock, kUartBitRate, kUartBitsPerByte);
     m_uart.reset();
     m_comm.reset();
+#ifdef SM2_ARCADE1UP
+    m_sound_link.sync();
+#endif
     m_m1audio.reset();
 
     m_cpu.reset();
@@ -316,14 +341,23 @@ void Model1::step_peripherals(u32 cycles)
     }
     m_uart.run(host);
     m_audio_pending += host;
+#ifndef SM2_ARCADE1UP
     if (m_audio_pending >= kAudioBatch) flush_audio();
+#endif
 }
 
 void Model1::flush_audio()
 {
+#ifdef SM2_ARCADE1UP
+    // A scanline's worth to the board's thread (every line, even an empty one,
+    // so its line count keeps step with the host's).
+    m_sound_link.end_line(m_audio_pending);
+    m_audio_pending = 0;
+#else
     if (m_audio_pending == 0) return;
     m_m1audio.run(m_audio_pending);
     m_audio_pending = 0;
+#endif
 }
 
 void Model1::run_frame()
@@ -364,6 +398,9 @@ void Model1::run_frame()
         if (line == kVisibleHeight) on_vblank();
     }
 
+#ifdef SM2_ARCADE1UP
+    m_sound_link.end_frame();
+#endif
     m_frame_start += kCyclesPerFrame;
     ++m_frames;
     m_in_frame = false;
@@ -372,9 +409,89 @@ void Model1::run_frame()
 void Model1::on_vblank()
 {
     if (m_has_comm) m_comm.vblank();
+#ifdef SM2_ARCADE1UP
+    // The last vblank's job (its geometry, then its 2D layers with the overlay
+    // that geometry made) is what is shown now, a frame late, 3D and 2D alike.
+    // It reads the tile RAM latched then, so finish it before latching again.
+    m_geo_worker.wait();
+    m_compose_worker.wait();
+    if (m_layer_job) {
+        m_layers_shown = m_layer_write;
+        m_layer_write ^= 1;
+        m_layer_job = false;
+    }
+#endif
     if (m_video.latch_tile_ram()) ++m_tile_generation;
 
     const auto start = std::chrono::steady_clock::now();
+#ifdef SM2_ARCADE1UP
+    bool geometry = false;
+    Model1Geometry::Frame frame;
+    if ((m_listctl[1] & 0x1f) == 0x1f) {
+        set_current_render_list();
+        geometry = true;
+        std::swap(m_render_shown, m_render_list);
+        std::swap(m_overlay_shown, m_overlay_list);
+        m_hud_spread_shown = m_geometry.hud_spread();
+        m_geo_shown_job    = m_geo_job;
+
+        const std::span<const u16> list = current_list();
+        m_geo_list.assign(list.begin(), list.end());
+        m_geo_palette_ram.assign(m_palette_ram.begin(), m_palette_ram.end());
+        m_geo_colorxlat.assign(m_colorxlat.begin(), m_colorxlat.end());
+        if (m_geo_consumer) {
+            constexpr usize kPolygonPalette = 0x1000;
+            m_geo_palette.clear();
+            if (m_palette_ram.size() > kPolygonPalette) {
+                const usize n = std::min<usize>(1024, m_palette_ram.size() - kPolygonPalette);
+                m_geo_palette.assign(m_palette_ram.begin() + kPolygonPalette,
+                                     m_palette_ram.begin() + kPolygonPalette + n);
+            }
+        }
+        frame.list             = m_geo_list;
+        frame.palette          = m_geo_palette_ram;
+        frame.colour_xlat      = m_geo_colorxlat;
+        frame.frame_number     = m_frames;
+        frame.wide_columns     = m_widescreen_columns;
+        frame.hud_spread_left  = m_game.hud_spread_left;
+        frame.hud_spread_right = m_game.hud_spread_right;
+        ++m_geo_job;
+    }
+    // The 2D layers, every vblank: the pens and tile decode here, the compose
+    // on a worker of its own beside the geometry. The overlay goes on last, so
+    // the layers are composed without it and the geometry's job, which makes
+    // it, draws it over them once both are done.
+    if (m_palette_dirty) {
+        m_video.refresh_pens();
+        m_palette_dirty = false;
+    }
+    m_video.prepare_compose();
+    const s32 x_offset = static_cast<s32>(m_widescreen_columns);
+    m_video.set_overlay_for_compose({}, x_offset);
+    const std::span<const u32> pens = m_video.pens();
+    m_layer_pens.assign(pens.begin(), pens.end());
+    const usize pair = static_cast<usize>(m_layer_write);
+    m_layer_job      = true;
+    m_compose_worker.launch([this, pair, mask_hidden = m_video.window_mask_a_hidden()] {
+        m_video.compose_into(m_video.tile_ram_shown(), mask_hidden, m_layer_pens,
+                             m_layer_below[pair], m_layer_above[pair], m_layer_front[pair]);
+    });
+    m_geo_worker.launch([this, geometry, frame, job = m_geo_job, pair, x_offset] {
+        if (geometry) {
+            m_geometry.render(frame, &m_render_list, &m_overlay_list);
+            std::reverse(m_overlay_list.polygons.begin(), m_overlay_list.polygons.end());
+            if (m_geo_consumer) {
+                m_geo_consumer(m_render_list, m_geo_palette, job);
+            }
+        }
+        const std::vector<RenderPolygon>& overlay =
+            geometry ? m_overlay_list.polygons : m_overlay_shown.polygons;
+        if (!overlay.empty()) {
+            m_compose_worker.wait();
+            m_video.draw_overlay_into(m_layer_above[pair], overlay, x_offset);
+        }
+    });
+#else
     if ((m_listctl[1] & 0x1f) == 0x1f) {
         set_current_render_list();
         Model1Geometry::Frame frame;
@@ -390,6 +507,7 @@ void Model1::on_vblank()
         std::reverse(m_overlay_list.polygons.begin(), m_overlay_list.polygons.end());
         m_video.set_overlay(m_overlay_list.polygons, static_cast<s32>(m_widescreen_columns));
     }
+#endif
     m_geometry_ns = static_cast<u64>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
 
@@ -789,6 +907,10 @@ void Model1::serialize(Archive& ar)
 {
     m_cpu.serialize(ar);
     m_tgp.serialize(ar);
+#ifdef SM2_ARCADE1UP
+    m_geo_worker.wait();
+    m_compose_worker.wait();
+#endif
     m_geometry.serialize(ar);
     m_video.serialize(ar);
     if (m_uses_io2) {
@@ -798,6 +920,9 @@ void Model1::serialize(Archive& ar)
     }
     m_dpram.serialize(ar);
     m_uart.serialize(ar);
+#ifdef SM2_ARCADE1UP
+    m_sound_link.sync();
+#endif
     m_m1audio.serialize(ar);
     if (m_has_comm) m_comm.serialize(ar);
 

@@ -33,6 +33,10 @@
 #include "hw/model1io2.h"
 #include "hw/model2_machine_base.h"
 #include "hw/model2_video.h"
+#ifdef SM2_ARCADE1UP
+#include "hw/geo_worker.h"
+#include "hw/sound_link.h"
+#endif
 #include "rom/game.h"
 #include "rom/rom_set.h"
 
@@ -81,9 +85,35 @@ public:
     [[nodiscard]] const M1Audio&       sound() const { return m_m1audio; }
     [[nodiscard]] const I8251&         uart() const { return m_uart; }
 
+#ifdef SM2_ARCADE1UP
+    // The vblank geometry pass runs on a worker, as Model 2's: the renderer
+    // draws the previous vblank's list (and the GL tilemap pass delays the 2D
+    // to match).
+    [[nodiscard]] const RenderList& render_list() const override { return m_render_shown; }
+    [[nodiscard]] bool              hud_spread() const override { return m_hud_spread_shown; }
+    [[nodiscard]] bool pipelined_3d() const override { return true; }
+    void set_geometry_consumer(GeometryConsumer consumer) const override
+    {
+        m_geo_worker.wait();
+        m_geo_consumer = std::move(consumer);
+    }
+    [[nodiscard]] bool has_geometry_consumer() const override { return bool(m_geo_consumer); }
+    [[nodiscard]] u64  shown_geometry_job() const override { return m_geo_shown_job; }
+    [[nodiscard]] bool cpu_layers(std::span<const u32>* below,
+                                  std::span<const u32>* above) const override
+    {
+        if (m_layers_shown < 0) {
+            return false;
+        }
+        *below = m_layer_below[static_cast<usize>(m_layers_shown)];
+        *above = m_layer_above[static_cast<usize>(m_layers_shown)];
+        return true;
+    }
+#else
     [[nodiscard]] const RenderList& render_list() const override { return m_render_list; }
-    void                            set_widescreen(u32 columns) override { m_widescreen_columns = columns; }
     [[nodiscard]] bool              hud_spread() const override { return m_geometry.hud_spread(); }
+#endif
+    void                            set_widescreen(u32 columns) override { m_widescreen_columns = columns; }
     [[nodiscard]] u64               geometry_stage_nanoseconds() const override { return m_geometry_ns; }
 
     [[nodiscard]] u64 cycles() const override { return m_cycles; }
@@ -204,6 +234,11 @@ private:
     bool           m_has_comm = false;  ///< the cabinet carries a link board
     I8251          m_uart;
     M1Audio        m_m1audio;
+#ifdef SM2_ARCADE1UP
+    /// The sound board on its own thread, as Model 2's (after m_m1audio, so
+    /// its thread stops before the board goes).
+    SoundLink      m_sound_link;
+#endif
 
     rom::RomSet   m_roms;
     rom::GameSpec m_game;
@@ -262,6 +297,33 @@ private:
     Inputs     m_inputs;
     RenderList m_render_list;
     RenderList m_overlay_list;
+
+#ifdef SM2_ARCADE1UP
+    /// What the geometry worker reads: the display list, palette and colour
+    /// translation as they were at vblank.
+    std::vector<u16> m_geo_list;
+    std::vector<u16> m_geo_palette_ram;
+    std::vector<u16> m_geo_colorxlat;
+    std::vector<u16> m_geo_palette;  ///< the 3D palette, for the consumer
+    RenderList       m_render_shown;   ///< the previous vblank's list, drawn now
+    RenderList       m_overlay_shown;
+    bool             m_hud_spread_shown = false;
+    u64              m_geo_job          = 0;
+    u64              m_geo_shown_job    = 0;
+    mutable GeometryConsumer m_geo_consumer;
+    /// The 2D layers, composed on the worker after the geometry, two pairs:
+    /// one shown, one being filled.
+    std::array<std::vector<u32>, 2> m_layer_below;
+    std::array<std::vector<u32>, 2> m_layer_above;
+    std::array<std::vector<u8>, 2>  m_layer_front;
+    std::vector<u32>                m_layer_pens;
+    int                             m_layer_write  = 0;
+    int                             m_layers_shown = -1;
+    bool                            m_layer_job    = false;
+    /// Last, so they are joined before the state their jobs use goes.
+    mutable GeoWorker m_compose_worker{-10};
+    mutable GeoWorker m_geo_worker{-10};
+#endif
 
     bool        m_log_unmapped = false;
     u64         m_unmapped     = 0;

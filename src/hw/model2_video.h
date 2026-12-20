@@ -110,6 +110,26 @@ public:
         m_overlay_x_offset = x_offset;
     }
     [[nodiscard]] bool has_overlay() const { return !m_overlay.empty(); }
+#ifdef SM2_ARCADE1UP
+    /// set_overlay() and prepare_compose()'s overlay hand-over in one, for a
+    /// compose_into() on a worker that made the overlay itself (Model 1).
+    void set_overlay_for_compose(const std::vector<RenderPolygon>& polygons, s32 x_offset)
+    {
+        m_overlay          = polygons;
+        m_overlay_shown    = polygons;
+        m_overlay_x_offset = x_offset;
+    }
+    /// The overlay drawn over layers composed without one, as compose_into()
+    /// would have drawn it (it goes on last), for Model 1's split compose.
+    void draw_overlay_into(std::vector<u32>& above, const std::vector<RenderPolygon>& polygons,
+                           s32 x_offset)
+    {
+        set_overlay_for_compose(polygons, x_offset);
+        if (!m_overlay_shown.empty() && above.size() >= static_cast<usize>(kWidth) * kHeight) {
+            draw_overlay(above.data(), 0, kHeight);
+        }
+    }
+#endif
     void compose_into(std::span<const u8> tile_ram, bool mask_a_hidden,
                       std::span<const u32> pens, std::vector<u32>& below,
                       std::vector<u32>& above, std::vector<u8>& front) const;

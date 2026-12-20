@@ -65,7 +65,7 @@ What the controls do:
 
 ## Games and their settings
 
-The cabinet holds the four Model 2 racers:
+The cabinet holds the four Model 2 racers and Virtua Racing (Model 1):
 
 | Game | Set | Difficulties | Free play |
 |---|---|---|---|
@@ -73,7 +73,7 @@ The cabinet holds the four Model 2 racers:
 | Sega Rally Championship | `srallyc` | easy, normal, hard, hardest | coin setting #26 |
 | INDY 500 | `indy500` | veryeasy, easy, normal, hard, hardest | coin setting #27 |
 | Sega Touring Car Championship | `stcc` | easy, normal, hard, hardest | coin setting #27 |
-| Virtua Racing (Model 1, on trial) | `vr` | easy, normal, hard, hardest | coin setting #27 |
+| Virtua Racing (Model 1) | `vr` | easy, normal, hard, hardest | coin setting #27 |
 
 Every game is set in its own test menu to free play, USA (Indy 500 was
 already USA) and attract sound on. Virtua Racing has no attract sound
@@ -81,10 +81,8 @@ setting; its MONITOR is set to 4:3 NORMAL, for the cabinet's 4:3 screen, from
 the 16:9 WIDE it comes with. Its test menu only keeps a change when you leave
 GAME SYSTEM through EXIT and answer YES to SAVE THE CHANGE.
 
-Virtua Racing runs at about three-quarters speed on the cabinet (43 frames a
-second unthrottled, against about 57.5): the speed work here is all in the
-Model 2 code. It needs `model1io.zip` beside `vr.zip`, and `model1_rom_dir`
-set in `keisho.ini`. A game keeps these in its NVRAM, so each
+Virtua Racing needs `model1io.zip` beside `vr.zip`, and `model1_rom_dir` set
+in `keisho.ini`. A game keeps these in its NVRAM, so each
 difficulty is a pair of files, `<game>.nv` and `<game>.eeprom`, in
 `settings/<game>/<difficulty>/`. The copies in this folder
 (`android/arcade1up/settings/`) are the originals; the cabinet has the same
@@ -150,7 +148,7 @@ Everything is under `/sdcard/Android/data/io.github.keisho_emu.keisho/files/`:
 
 | Path | |
 |---|---|
-| `roms/` | `daytona.zip`, `srallyc.zip`, `indy500.zip`, `stcc.zip` (and `vr.zip` with `model1io.zip`, on trial) |
+| `roms/` | `daytona.zip`, `srallyc.zip`, `indy500.zip`, `stcc.zip`, `vr.zip` and `model1io.zip` |
 | `saves/` | The NVRAM a game uses when started with no difficulty (NORMAL settings to begin with) |
 | `settings/<game>/<difficulty>/` | Each difficulty's settings, and its own times when started with `difficulty` |
 | `keisho.ini` | Settings |
@@ -184,9 +182,10 @@ record a new one.
 
 ## How it reaches full speed
 
-Unthrottled, Daytona runs a race at about 74 fps and attract mode at 73, against
-57.52 needed; throttled, three-minute runs show no frame written off.
-Everything below is behind `SM2_ARCADE1UP`:
+Unthrottled, Daytona runs a race at about 74 fps and attract mode at 73, and
+Virtua Racing about 71 and 78, against 57.52 needed; throttled, runs of two
+to three minutes show no frame written off. Everything below is behind
+`SM2_ARCADE1UP`:
 
 - **Frames overlap.** The next frame is emulated on a worker thread (nice −10)
   while the GPU draws the current one, so what is shown is one frame behind
@@ -196,7 +195,12 @@ Everything below is behind `SM2_ARCADE1UP`:
 - **The 2D tilemap layers** are composed on the CPU at vblank and uploaded,
   rather than on the GPU.
 - **Sound** runs its board on its own thread, with a sample hand-over buffer
-  and no frame barrier.
+  and no frame barrier (Model 1 and Model 2 alike).
+- **Model 1** (Virtua Racing) runs its geometry pass and composes its 2D
+  layers on two workers at vblank, beside the next frame's emulation, both
+  shown a frame late; the overlay objects its geometry makes are drawn over
+  the finished layers. Its geometry skips clipping for quads wholly on screen
+  and sorts (depth, index) pairs.
 - **Drawing** uses a depth-ordered fill (early-Z for opaque runs; a depth
   pre-pass and an EQUAL colour pass for alpha), one program per opaque run,
   orphaned GL buffers, blending only where needed, and texture reloads off

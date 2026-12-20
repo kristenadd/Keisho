@@ -580,6 +580,27 @@ void Model1Geometry::emit_clipped(const Quad& q, std::vector<RenderPolygon>* out
         }
     };
 
+#ifdef SM2_ARCADE1UP
+    // Most quads are wholly inside the frustum, where clipping only copies
+    // the corners through five passes: test the corners once and skip it. A
+    // quad wholly outside one plane clips to nothing.
+    {
+        bool inside = true;
+        for (u32 which = 0; which < 5; ++which) {
+            u32 outside = 0;
+            for (u32 i = 0; i < 4; ++i) outside += plane(which, in[i]) < 0 ? 1 : 0;
+            if (outside == 4) return;
+            inside = inside && outside == 0;
+        }
+        if (inside) {
+            for (u32 i = 0; i < count; ++i) project(in[i], v);
+            for (u32 i = 0; i < count; ++i) in[i].sx += q.shift;
+            emit_screen(q, in, count, out);
+            return;
+        }
+    }
+#endif
+
     for (u32 which = 0; which < 5 && count >= 2; ++which) {
         u32 n = 0;
         for (u32 i = 0; i < count; ++i) {
@@ -611,12 +632,24 @@ void Model1Geometry::emit_clipped(const Quad& q, std::vector<RenderPolygon>* out
 void Model1Geometry::flush(std::vector<RenderPolygon>* out)
 {
     if (out != nullptr && !m_quads.empty()) {
+#ifdef SM2_ARCADE1UP
+        // Farthest first; on a tie the earlier one first, as MAME's comparator
+        // (a stable sort): the index breaks ties, so an unstable sort of
+        // (depth, index) pairs gives the same order without the lookups.
+        m_order.resize(m_quads.size());
+        for (u32 i = 0; i < m_order.size(); ++i) m_order[i] = {m_quads[i].z, i};
+        std::sort(m_order.begin(), m_order.end(), [](const DepthIndex& a, const DepthIndex& b) {
+            return a.z > b.z || (!(b.z > a.z) && a.index < b.index);
+        });
+        for (const DepthIndex& entry : m_order) emit_clipped(m_quads[entry.index], out);
+#else
         // Farthest first; on a tie the earlier one first, as MAME's comparator.
         m_order.resize(m_quads.size());
         for (u32 i = 0; i < m_order.size(); ++i) m_order[i] = i;
         std::stable_sort(m_order.begin(), m_order.end(),
                          [this](u32 a, u32 b) { return m_quads[a].z > m_quads[b].z; });
         for (const u32 index : m_order) emit_clipped(m_quads[index], out);
+#endif
     }
     m_quads.clear();
     m_points.clear();
