@@ -263,6 +263,13 @@ struct Options {
     /// alone.
     sm2::u32 coin_at = 0;
 
+#ifdef SM2_ARCADE1UP
+    /// --difficulty: run the launched game on <config dir>/settings/<game>/
+    /// <difficulty>/ as its NVRAM folder, the test-menu settings saved for
+    /// that difficulty (see android/arcade1up/README.md).
+    std::string difficulty;
+#endif
+
     /// Write one line per frame recording what the geometry engine produced, for
     /// comparison against MAME's counts over a whole run.
     std::string poly_log;
@@ -384,6 +391,10 @@ void print_usage()
         "      --log-level <l> trace, debug, info, warning or error\n"
         "      --no-vsync      Present without waiting for vertical blank\n"
         "      --nvram <dir>   Directory for saves: NVRAM and EEPROM images\n"
+#ifdef SM2_ARCADE1UP
+        "      --difficulty <name>  Run the launched game on its saved settings for\n"
+        "                      that difficulty: <config dir>/settings/<game>/<name>/\n"
+#endif
         "      --render-scale <n>  Internal 3D render scale, 1..8 (default 1 =\n"
         "                      native, 8 = ~4K). GPU backends only; native under\n"
         "                      software; auto-reduced if the GPU cannot allocate it\n"
@@ -579,6 +590,14 @@ void print_usage()
             }
             out->profile_after =
                 static_cast<sm2::u32>(std::strtoul(argv[++index], nullptr, 10));
+#ifdef SM2_ARCADE1UP
+        } else if (std::strcmp(arg, "--difficulty") == 0) {
+            if (index + 1 >= argc) {
+                SM2_ERROR("--difficulty requires a name, such as normal or hard");
+                return false;
+            }
+            out->difficulty = argv[++index];
+#endif
         } else if (std::strcmp(arg, "--coin-at") == 0) {
             if (index + 1 >= argc) {
                 SM2_ERROR("--coin-at requires a frame number");
@@ -902,6 +921,47 @@ struct LoadedMachine {
 }
 
 /// Load, build, wire, point at NVRAM and reset a machine, for both a direct
+#ifdef SM2_ARCADE1UP
+/// --difficulty for the game launched with it: the settings root and the
+/// difficulty, used once by the next load_game.
+std::string g_settings_root;
+std::string g_launch_difficulty;
+
+/// "Very Easy", "very_easy" and "VERYEASY" all name settings/<game>/veryeasy.
+std::string difficulty_folder_name(const std::string& name)
+{
+    std::string out;
+    for (const char c : name) {
+        if (std::isalnum(static_cast<unsigned char>(c))) {
+            out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+    }
+    return out;
+}
+
+/// The NVRAM folder for the game under --difficulty: settings/<game>/<diff>,
+/// or the parent set's for a clone with none of its own. Empty when there is
+/// no such folder, so the usual saves are used.
+std::string difficulty_nvram_dir(const sm2::rom::GameSpec& game)
+{
+    const std::string difficulty = difficulty_folder_name(g_launch_difficulty);
+    std::error_code   error;
+    for (const std::string& set : {game.name, game.parent}) {
+        if (set.empty()) {
+            continue;
+        }
+        const std::filesystem::path dir =
+            std::filesystem::path(g_settings_root) / set / difficulty;
+        if (std::filesystem::is_directory(dir, error)) {
+            return dir.string();
+        }
+    }
+    SM2_WARN("no '%s' settings for %s in %s; using the usual saves",
+             g_launch_difficulty.c_str(), game.name.c_str(), g_settings_root.c_str());
+    return {};
+}
+#endif
+
 /// launch and the picker. Audio is opened by the caller. nullopt (logged, and
 /// in `error` when given) on failure.
 [[nodiscard]] std::optional<LoadedMachine> load_game(sm2::rom::GameDatabase& database,
@@ -963,7 +1023,24 @@ struct LoadedMachine {
         return std::nullopt;
     }
 
+#ifdef SM2_ARCADE1UP
+    // --difficulty: this game's settings for it are its NVRAM folder. Once:
+    // a game picked later uses the usual saves.
+    if (!g_launch_difficulty.empty()) {
+        const std::string dir = difficulty_nvram_dir(out.game);
+        g_launch_difficulty.clear();
+        if (!dir.empty()) {
+            SM2_INFO("%s: settings and saves from %s", out.game.name.c_str(), dir.c_str());
+            out.machine_owner->set_nvram_directory(dir);
+        } else {
+            out.machine_owner->set_nvram_directory(nvram_dir);
+        }
+    } else {
+        out.machine_owner->set_nvram_directory(nvram_dir);
+    }
+#else
     out.machine_owner->set_nvram_directory(nvram_dir);
+#endif
     out.machine_owner->set_log_unmapped(log_unmapped);
     out.machine_owner->load_nvram();
     // init() resets before the NVRAM is in place, so reset again to let the
@@ -1151,6 +1228,10 @@ int main(int argc, char** argv)
         options.config_path.empty() && std::filesystem::path(config_path).parent_path().empty();
     const std::string config_dir =
         std::filesystem::path(config_path).parent_path().string();
+#ifdef SM2_ARCADE1UP
+    g_settings_root     = (std::filesystem::path(config_dir) / "settings").string();
+    g_launch_difficulty = options.difficulty;
+#endif
 
     // Open early so keisho.ini parse warnings reach the log file.
     log::Level level = log::Level::Info;

@@ -1,5 +1,9 @@
 # Arcade1Up cabinet build
 
+[Arcade1Up.md](Arcade1Up.md) explains the cabinet build as a whole: controls,
+games and their settings, launching, settings and files. This page covers
+the build's profile.
+
 `./gradlew assembleRelease -Parcade1up` builds Keisho for the Arcade1Up Ridge
 Racer cabinet (MediaTek MT8168, four Cortex-A53s, 32-bit Android 10,
 Mali-G52): `armeabi-v7a`, `SM2_ARCADE1UP`, and profile-guided with

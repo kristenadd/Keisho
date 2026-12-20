@@ -100,6 +100,16 @@ public class KeishoActivity extends SDLActivity {
             }
         }
 
+        // The cabinet build: "difficulty" picks the settings saved for it
+        // (settings/<game>/<difficulty>/), for a launcher entry per difficulty.
+        if (BuildConfig.ARCADE1UP) {
+            String difficulty = intent.getStringExtra("difficulty");
+            if (difficulty != null && !difficulty.trim().isEmpty()) {
+                args.add("--difficulty");
+                args.add(difficulty.trim());
+            }
+        }
+
         String rom = null;
         for (String key : new String[] { "rom", "ROM", "rom_path", "file", "filepath" }) {
             String val = intent.getStringExtra(key);

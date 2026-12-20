@@ -1,0 +1,215 @@
+# Keisho on the Arcade1Up Ridge Racer cabinet
+
+This is the cabinet build of Keisho: the Sega Model 2 racers on the Arcade1Up
+Ridge Racer cabinet, at full speed, driven by the cabinet's own wheel, pedals
+and buttons. Everything here is in the `-Parcade1up` build only; desktop and
+the normal Android build behave as before.
+
+- [The cabinet](#the-cabinet)
+- [Controls](#controls)
+- [Games and their settings](#games-and-their-settings)
+- [Launching a game from a launcher](#launching-a-game-from-a-launcher)
+- [Settings in keisho.ini](#settings-in-keishoini)
+- [Files on the cabinet](#files-on-the-cabinet)
+- [Building and installing](#building-and-installing)
+- [How it reaches full speed](#how-it-reaches-full-speed)
+- [Tools for working on it](#tools-for-working-on-it)
+
+## The cabinet
+
+| | |
+|---|---|
+| Board | "P71", MediaTek MT8168B |
+| CPU | 4× Cortex-A53, capped at 1.834 GHz |
+| OS | Android 10, 32-bit only |
+| RAM | about 1 GB |
+| GPU | Mali-G52 MC2 (GLES 3.2; Keisho uses GL) |
+| Display | 1280×960 at 63.65 Hz |
+
+Model 2 runs at 57.52 Hz. Model 3 is out of reach: it needs a JIT, and Keisho
+has none for 32-bit ARM.
+
+## Controls
+
+The wheel and pedals are not an Android input device. Keisho reads them
+straight from `/dev/umidokey3` (any app may), and the buttons from
+`/dev/umidokey`, on a thread of its own. They always drive player one.
+
+| Control | In the game |
+|---|---|
+| Wheel | Steering |
+| Gas, brake | Gas, brake |
+| START | Start |
+| LIVE | Coin (games are on free play, so it is rarely needed) |
+| VIEW | Next view: steps through the game's view buttons, one a press (Daytona VR1 → VR2 → VR3 → VR4 → VR1; Indy 500's two). In a game with one view button, it is that button. |
+| Shifter | Gear change. Pushed forward changes **down**, pulled back changes **up**. |
+| START + LIVE, held ½ s | Quit Keisho, back to the cabinet's launcher. Neither reaches the game while both are held. |
+
+What the controls do:
+
+- **Steering curve.** The wheel turns a third of a turn each way (about 240°
+  lock to lock), mapped onto the game's full lock. A cubic curve softens the
+  centre, so small turns steer less; full lock is still full lock. Its strength
+  is `wheel_cabinet_curve`.
+- **The wheel's D-pad.** Turned far enough, the cabinet's wheel also sends
+  Android D-pad left/right, for menus. The cabinet build ignores arrow keys for
+  steering, and its wheel and pedals always override any other steering, gas
+  or brake. (Before this, those D-pad presses snapped the car to full lock.)
+- **Pedals.** Each pedal's lowest reading seen counts as floored, since they do
+  not all reach zero.
+- **Readout.** Top right: `W` the wheel, −120 (full left) to +120 (full
+  right), read before the curve; `T` and `B` the gas and brake, 0 to 100. Turn
+  it off with `cabinet_input_overlay = false`.
+- **Keyboard.** A USB keyboard still works for Keisho's own keys: Esc quits a
+  game launched directly, F8 shows the frame rate, F12 takes a screenshot.
+
+## Games and their settings
+
+The cabinet holds the four Model 2 racers:
+
+| Game | Set | Difficulties | Free play |
+|---|---|---|---|
+| Daytona USA | `daytona` | easy, normal, hard, hardest | coin setting #27 |
+| Sega Rally Championship | `srallyc` | easy, normal, hard, hardest | coin setting #26 |
+| INDY 500 | `indy500` | veryeasy, easy, normal, hard, hardest | coin setting #27 |
+| Sega Touring Car Championship | `stcc` | easy, normal, hard, hardest | coin setting #27 |
+| Virtua Racing (Model 1, on trial) | `vr` | easy, normal, hard, hardest | coin setting #27 |
+
+Every game is set in its own test menu to free play, USA (Indy 500 was
+already USA) and attract sound on. Virtua Racing has no attract sound
+setting; its MONITOR is set to 4:3 NORMAL, for the cabinet's 4:3 screen, from
+the 16:9 WIDE it comes with. Its test menu only keeps a change when you leave
+GAME SYSTEM through EXIT and answer YES to SAVE THE CHANGE.
+
+Virtua Racing runs at about three-quarters speed on the cabinet (43 frames a
+second unthrottled, against about 57.5): the speed work here is all in the
+Model 2 code. It needs `model1io.zip` beside `vr.zip`, and `model1_rom_dir`
+set in `keisho.ini`. A game keeps these in its NVRAM, so each
+difficulty is a pair of files, `<game>.nv` and `<game>.eeprom`, in
+`settings/<game>/<difficulty>/`. The copies in this folder
+(`android/arcade1up/settings/`) are the originals; the cabinet has the same
+tree in `files/settings/`, and NORMAL in `files/saves/`, which a game started
+with no difficulty uses.
+
+Model 1/2 brightness defaults to 0% in the cabinet build (the darkest black
+level), rather than the 50% that matches an arcade capture.
+
+## Launching a game from a launcher
+
+Keisho's activity takes the game and difficulty as intent extras:
+
+```sh
+adb shell am start -n io.github.keisho_emu.keisho/.KeishoActivity \
+    --es game daytona --es difficulty hard
+```
+
+| Extra | Meaning |
+|---|---|
+| `game` | The set name: `daytona`, `srallyc`, `indy500`, `stcc`, `vr`. Keisho finds the archive in its ROM folder. |
+| `difficulty` | Optional. A folder in `settings/<game>/`: `easy`, `normal`, `hard`, `hardest`, or `veryeasy` for Indy 500. Case, spaces and `_` are ignored, so `Very Easy` works. |
+| `rom` | Instead of `game`: a path to the archive. |
+| `arguments` | Optional. More command-line options, in one string. |
+
+With `difficulty`, the game runs on `settings/<game>/<difficulty>/` as its
+NVRAM folder: it starts on that difficulty's settings, and its best times and
+rankings are kept there, separately for each difficulty. A clone (such as
+`daytonas`) with no folder of its own uses its parent's. If there is no such
+folder, Keisho logs a warning and uses `saves/` as usual. Without
+`difficulty`, the game uses `saves/`.
+
+A game launched this way has no game list to go back to: START + LIVE, or Esc
+on a keyboard, quits Keisho, and the launcher comes back.
+
+To make a launcher entry per difficulty, give each its own `difficulty`
+extra. Any launcher that starts an Android activity with string extras will
+do. For example ES-DE's custom systems set extras as `%EXTRA_game%=...`; see
+its documentation for the exact syntax. The Arcade1Up launcher itself cannot
+add entries.
+
+From a shell, the `-S` flag to `am start` stops a running Keisho first.
+
+## Settings in keisho.ini
+
+`files/keisho.ini` on the cabinet. Keisho rewrites the file when a setting is
+changed in its menu; to edit it by hand, stop Keisho first.
+
+| Key | Default | |
+|---|---|---|
+| `brightness` | 0 | Model 1/2 black level, 0 (darkest) to 100. 50 matches an arcade capture. |
+| `wheel_cabinet_curve` | 50 | Steering softening about centre, 0 (linear) to 90. At 50 the centre turns half as quickly. |
+| `cabinet_input_overlay` | true | The W/T/B readout. |
+| `wheel_steer_deadzone` | 0 | Percent of wheel travel about centre read as centre. |
+| `model1_rom_dir`, `model2_rom_dir` | `files/roms` | Where the archives are. Model 1 games (Virtua Racing) need the first set too. |
+
+`wheel_cabinet_curve` and `cabinet_input_overlay` are written to the file the
+first time Keisho saves it; until then the defaults apply.
+
+## Files on the cabinet
+
+Everything is under `/sdcard/Android/data/io.github.keisho_emu.keisho/files/`:
+
+| Path | |
+|---|---|
+| `roms/` | `daytona.zip`, `srallyc.zip`, `indy500.zip`, `stcc.zip` (and `vr.zip` with `model1io.zip`, on trial) |
+| `saves/` | The NVRAM a game uses when started with no difficulty (NORMAL settings to begin with) |
+| `settings/<game>/<difficulty>/` | Each difficulty's settings, and its own times when started with `difficulty` |
+| `keisho.ini` | Settings |
+
+To put a game back to a difficulty's original settings (forgetting its
+times), stop Keisho and copy that folder from `android/arcade1up/settings/`
+in the repository:
+
+```sh
+adb shell am force-stop io.github.keisho_emu.keisho
+adb push android/arcade1up/settings/daytona/hard/. \
+    /sdcard/Android/data/io.github.keisho_emu.keisho/files/settings/daytona/hard/
+```
+
+## Building and installing
+
+```sh
+cd android
+ANDROID_HOME=~/Library/Android/sdk ./gradlew assembleRelease -Parcade1up
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+`-Parcade1up` builds `armeabi-v7a` only, with `SM2_ARCADE1UP` on (CMake) and
+`BuildConfig.ARCADE1UP` true (Java), profile-guided from
+`android/arcade1up/keisho.profdata`. Installing closes a running Keisho. On
+the desktop, `cmake -DSM2_ARCADE1UP=ON` builds the same code paths, less the
+cabinet's devices, for testing on a Mac or PC.
+
+The profile goes stale as the code changes; [README.md](README.md) has how to
+record a new one.
+
+## How it reaches full speed
+
+Unthrottled, Daytona runs a race at about 74 fps and attract mode at 73, against
+57.52 needed; throttled, three-minute runs show no frame written off.
+Everything below is behind `SM2_ARCADE1UP`:
+
+- **Frames overlap.** The next frame is emulated on a worker thread (nice −10)
+  while the GPU draws the current one, so what is shown is one frame behind
+  the emulation.
+- **Geometry and triangulation** run on a worker at vblank, from a snapshot of
+  the display list.
+- **The 2D tilemap layers** are composed on the CPU at vblank and uploaded,
+  rather than on the GPU.
+- **Sound** runs its board on its own thread, with a sample hand-over buffer
+  and no frame barrier.
+- **Drawing** uses a depth-ordered fill (early-Z for opaque runs; a depth
+  pre-pass and an EQUAL colour pass for alpha), one program per opaque run,
+  orphaned GL buffers, blending only where needed, and texture reloads off
+  the frame's critical path.
+- **The TGP copro** skips its stall loop.
+- **Profile-guided optimisation**, and `-Wl,-Bsymbolic-functions`.
+- **Mali workarounds** in the shaders: no `readonly` across calls, 8×8
+  compute groups.
+
+## Tools for working on it
+
+`KEISHO_UI_PIPE=<file>` (cabinet build): Keisho reads lines appended to the
+file while it runs, `<key> [hold_ms]` with an SDL key name (`0` Test, `9`
+Service, `1` Start, `Left Ctrl` gas, `F12` screenshot, `B` `N` `M` `,` the view
+buttons), or `quit`. It is how the test menus were driven on a Mac to make the
+settings files.
