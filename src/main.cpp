@@ -1059,8 +1059,17 @@ void use_bundled_vulkan_driver()
 }
 #endif
 
+#ifdef SM2_PGO_GENERATE
+extern "C" void __llvm_profile_set_filename(const char*);
+extern "C" int  __llvm_profile_write_file(void);
+#endif
+
 int main(int argc, char** argv)
 {
+#ifdef SM2_PGO_GENERATE
+    __llvm_profile_set_filename(
+        "/sdcard/Android/data/io.github.keisho_emu.keisho/files/keisho-%p.profraw");
+#endif
     using namespace sm2;
 
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
@@ -4322,5 +4331,8 @@ int main(int argc, char** argv)
 
     SDL_Quit();
     log::close_log_file();
+#ifdef SM2_PGO_GENERATE
+    __llvm_profile_write_file();
+#endif
     return exit_code;
 }

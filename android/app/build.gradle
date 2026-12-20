@@ -3,6 +3,10 @@ plugins {
 }
 
 def arcade1up = project.hasProperty('arcade1up')
+// The cabinet build is profile-guided: arcade1up/keisho.profdata, recorded on
+// the cabinet (README there), unless -Ppgo=generate or another profile is given.
+def pgoProfile = rootProject.file('arcade1up/keisho.profdata')
+def pgo = project.findProperty('pgo') ?: (arcade1up && pgoProfile.exists() ? pgoProfile.absolutePath : '')
 def generatedAssetsDir = layout.buildDirectory.dir("generated/assets/keisho")
 def generatedSdlJavaDir = layout.buildDirectory.dir("generated/java/sdl")
 
@@ -43,7 +47,9 @@ android {
                           "-DSM2_BUILD_OPENGL_ES=ON",
                           "-DSM2_BUILD_VULKAN=ON",
                           "-DSM2_BUILD_TESTS=OFF",
-                          "-DSM2_ARCADE1UP=${arcade1up ? 'ON' : 'OFF'}"
+                          "-DSM2_ARCADE1UP=${arcade1up ? 'ON' : 'OFF'}",
+                          // -Ppgo=generate, or -Ppgo=/path/to/merged.profdata (cabinet only)
+                          "-DSM2_PGO=${arcade1up ? pgo : ''}"
                 // -Parcade1up: the Arcade1Up (MT8168) cabinet, 32-bit only, so
                 // the interpreters (the JITs are 64-bit hosts).
                 abiFilters arcade1up ? 'armeabi-v7a' : 'arm64-v8a'

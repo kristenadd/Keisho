@@ -108,6 +108,19 @@ if(SM2_ARCADE1UP)
         # Bind calls inside libmain.so directly instead of through the PLT:
         # 6-7% of the emulation thread on the cabinet went to PLT stubs.
         add_link_options(-Wl,-Bsymbolic-functions)
+
+        # Profile-guided builds: "generate" instruments the build (main.cpp
+        # writes the profile to the app's files folder on exit); a path to a
+        # merged .profdata builds with it.
+        set(SM2_PGO "" CACHE STRING "Arcade1Up: generate, or a merged .profdata")
+        if(SM2_PGO STREQUAL "generate")
+            add_compile_options(-fprofile-generate)
+            add_link_options(-fprofile-generate)
+            add_compile_definitions(SM2_PGO_GENERATE=1)
+        elseif(NOT SM2_PGO STREQUAL "")
+            add_compile_options(-fprofile-use=${SM2_PGO} -Wno-profile-instr-unprofiled
+                                -Wno-profile-instr-out-of-date -Wno-backend-plugin)
+        endif()
     endif()
 endif()
 
