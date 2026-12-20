@@ -109,6 +109,10 @@ if(SM2_ARCADE1UP)
         # 6-7% of the emulation thread on the cabinet went to PLT stubs.
         add_link_options(-Wl,-Bsymbolic-functions)
 
+        # The cabinet's cores are Cortex-A53s, which run ARMv8 code in 32-bit
+        # mode: hardware divide, and scheduling for its in-order pipeline.
+        add_compile_options(-march=armv8-a -mtune=cortex-a53 -mfpu=neon-fp-armv8 -fno-stack-protector)
+
         # Profile-guided builds: "generate" instruments the build (main.cpp
         # writes the profile to the app's files folder on exit); a path to a
         # merged .profdata builds with it.

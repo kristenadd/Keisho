@@ -456,6 +456,41 @@ s32 SHARC::run(s32 cycles)
             m_instruction_count += static_cast<u64>(m_icount);
             m_icount = 0;
         }
+#ifdef SM2_ARCADE1UP
+        // Two more waits on a flag input, skipped to the end of the slice.
+        // Only the host changes the flag inputs (the 2B's FLAG0 is "input
+        // FIFO empty"), and it runs only between slices, so the wait would
+        // go on to the end of this one. Their conditions are flags, so the
+        // status history need not have settled first: after three or more
+        // more turns it would all hold ASTAT, which ASTAT itself keeps (the
+        // loop above, and the jump below, leave it unchanged).
+        //   - The one-NOP DO loop above, not yet settled.
+        //   - "IF FLAGn_IN JUMP (PC, 0)", taken.
+        else if (m_icount >= 3 && m_daddr == m_pc && m_faddr == m_pc + 1
+                 && m_nfaddr == m_pc + 2 && m_systemreg_latency_cycles <= 0
+                 && m_irq_pending == 0 && (m_dma_status & ((1u << 6) | (1u << 7))) == 0
+                 && !m_write_stalled) {
+            const auto flag_condition = [](unsigned cond) {
+                return (cond >= 0x09 && cond <= 0x0c) || (cond >= 0x19 && cond <= 0x1c);
+            };
+            bool waiting = false;
+            if (m_opcode == 0) {
+                waiting = m_pc == m_laddr.addr && m_laddr.loop_type == 0 && !(m_stky & LSEM)
+                       && TOP_PC() == m_pc && flag_condition(m_laddr.code)
+                       && !DO_CONDITION_CODE(m_laddr.code);
+            } else if ((m_opcode & 0xffffff) == 0 && m_op_index[(m_opcode >> 39) & 0x1ff] == 14
+                       && !op_get_jump_la(m_opcode) && !op_get_jump_ci(m_opcode)
+                       && !op_get_jump_j(m_opcode) && ((m_stky & LSEM) || m_pc != m_laddr.addr)) {
+                const unsigned cond = op_get_cond(m_opcode);
+                waiting = flag_condition(cond) && IF_CONDITION_CODE(static_cast<int>(cond));
+            }
+            if (waiting) {
+                m_astat_old_old_old = m_astat_old_old = m_astat_old = m_astat;
+                m_instruction_count += static_cast<u64>(m_icount);
+                m_icount = 0;
+            }
+        }
+#endif
     }
 
     return cycles - m_icount;

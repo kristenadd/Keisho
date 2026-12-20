@@ -316,6 +316,10 @@ private:
         u8   counter[4]{};
         s32  delta[4]{};
         u32  value[4]{};  ///< each counter then
+#ifdef SM2_ARCADE1UP
+        bool has_epoch = false;  ///< the bus gave a stable epoch at the mark
+        u64  epoch     = 0;      ///< which
+#endif
     };
     SpinLoop m_spin;
     static constexpr u32 kSpinBytes = 32;

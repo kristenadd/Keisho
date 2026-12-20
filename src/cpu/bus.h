@@ -83,6 +83,18 @@ public:
         (void)address;
         return false;
     }
+
+#ifdef SM2_ARCADE1UP
+    /// A count that changes whenever a read_stable() address may have
+    /// changed other than by the CPU's own writes; false if the bus keeps no
+    /// such count. While it holds, a spin loop timed in an earlier run() may
+    /// be skipped at once in the next.
+    virtual bool stable_epoch(u64* epoch) const
+    {
+        (void)epoch;
+        return false;
+    }
+#endif
 };
 
 }  // namespace sm2::cpu

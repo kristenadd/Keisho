@@ -34,6 +34,7 @@
 #include "hw/sega_315_5838_comp.h"
 #include "hw/sega_315_5881_crypt.h"
 #ifdef SM2_ARCADE1UP
+#include "hw/geo_worker.h"
 #include "hw/sound_link.h"
 #endif
 #include "rom/game.h"
@@ -224,19 +225,42 @@ public:
     [[nodiscard]] CoproSharc& copro() { return m_copro; }
     [[nodiscard]] const CoproSharc& copro() const { return m_copro; }
 
-    [[nodiscard]] Geometrizer& geometry() { return m_geometry; }
-    [[nodiscard]] const Geometrizer& geometry() const { return m_geometry; }
+    [[nodiscard]] Geometrizer& geometry() { geo_wait(); return m_geometry; }
+    [[nodiscard]] const Geometrizer& geometry() const { geo_wait(); return m_geometry; }
 
     [[nodiscard]] Model2Sound& sound() { return m_sound; }
     [[nodiscard]] const Model2Sound& sound() const { return m_sound; }
 
     [[nodiscard]] const I8251& uart() const { return m_uart; }
 
+#ifdef SM2_ARCADE1UP
+    [[nodiscard]] const RenderList& render_list() const override { return m_render_shown; }
+    [[nodiscard]] bool pipelined_3d() const override { return true; }
+    void set_geometry_consumer(GeometryConsumer consumer) const override
+    {
+        geo_wait();
+        m_geo_consumer = std::move(consumer);
+    }
+    [[nodiscard]] bool has_geometry_consumer() const override { return bool(m_geo_consumer); }
+    [[nodiscard]] u64 shown_geometry_job() const override { return m_geo_shown_job; }
+    [[nodiscard]] bool cpu_layers(std::span<const u32>* below,
+                                  std::span<const u32>* above) const override
+    {
+        if (m_layers_shown < 0) {
+            return false;
+        }
+        *below = m_layer_below[static_cast<usize>(m_layers_shown)];
+        *above = m_layer_above[static_cast<usize>(m_layers_shown)];
+        return true;
+    }
+#else
     [[nodiscard]] const RenderList& render_list() const override { return m_render_list; }
+#endif
 
     void set_widescreen(u32 columns) override;
     [[nodiscard]] u64 geometry_stage_nanoseconds() const override
     {
+        geo_wait();
         return m_geometry.last_run_nanoseconds();
     }
 
@@ -319,6 +343,15 @@ public:
     u32 read32(u32 address) override;
     u32 fetch32(u32 address) override;
     [[nodiscard]] bool read_stable(u32 address) const override;
+#ifdef SM2_ARCADE1UP
+    /// read_stable() covers ROM, work RAM (only the CPU writes it) and the
+    /// frame parity, which changes only as a frame ends.
+    bool stable_epoch(u64* epoch) const override
+    {
+        *epoch = m_frames;
+        return true;
+    }
+#endif
     void write8(u32 address, u8 value) override;
     void write16(u32 address, u16 value) override;
     void write32(u32 address, u32 value) override;
@@ -503,6 +536,34 @@ private:
 
     Inputs m_inputs;
     RenderList m_render_list;
+
+#ifdef SM2_ARCADE1UP
+    /// As on the original Model 2 board (see Model2Original): the vblank
+    /// geometry pass runs on its own core from a copy of the display list, the
+    /// renderer draws the previous vblank's list, and the tilemap layers are
+    /// composed on another core. Declared after the state the jobs use, so the
+    /// workers are joined before it is destroyed.
+    std::vector<u32>  m_geo_snapshot;
+    RenderList        m_render_shown;
+    std::vector<u16>  m_geo_palette;
+    u64               m_geo_job       = 0;
+    u64               m_geo_shown_job = 0;
+    u32               m_widescreen_columns = ~0u;  ///< last set_widescreen()
+    mutable GeometryConsumer m_geo_consumer;
+    mutable GeoWorker m_geo_worker;
+
+    std::array<std::vector<u32>, 2> m_layer_below;
+    std::array<std::vector<u32>, 2> m_layer_above;
+    std::array<std::vector<u8>, 2>  m_layer_front;
+    std::vector<u32>                m_layer_pens;
+    int                             m_layer_write  = 0;
+    int                             m_layers_shown = -1;
+    bool                            m_layer_job    = false;
+    mutable GeoWorker               m_compose_worker;
+    void geo_wait() const { m_geo_worker.wait(); }
+#else
+    void geo_wait() const {}
+#endif
 
     // -- diagnostics -------------------------------------------------------
     bool m_log_unmapped = false;

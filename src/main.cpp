@@ -2930,9 +2930,12 @@ int main(int argc, char** argv)
         // composited, presented and paced (see the launch before
         // composite_native_frame). Joined at the top of each iteration, so
         // nothing else ever touches the machine while it runs.
-        // The emulation thread is the frame's critical path: ahead of the
-        // geometry and tilemap workers it shares the cores with.
-        hw::GeoWorker emulate_ahead(-10);
+        // The emulation thread is the frame's critical path: it has a core to
+        // itself (hw::kEmulationCpus) and a raised priority.
+        hw::GeoWorker emulate_ahead(-10, hw::kEmulationCpus);
+        // The GL thread has a core of its own too, so it picks a finished
+        // frame up as soon as the emulation hands it over.
+        hw::pin_current_thread(hw::kMainCpus);
         bool          frame_ahead = false;  ///< the next run_frame() is already done
 #endif
         while (running) {

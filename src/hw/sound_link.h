@@ -51,7 +51,7 @@ namespace sm2::hw {
 class SoundLink {
 public:
     /// Lines the board may trail the host by, and so the reply delay.
-    static constexpr u32 kReplyDelay = 64;
+    static constexpr u32 kReplyDelay = 256;
 
     SoundLink() = default;
     ~SoundLink();
@@ -79,8 +79,8 @@ public:
     /// (serial) or hands it over, then delivers the replies now due.
     void end_line(u32 host_cycles);
 
-    /// The host finished the frame: hand the board's samples over. The board
-    /// is not waited for; it may finish the frame's last lines later.
+    /// The host finished the frame. Threaded, the board hands that frame's
+    /// samples over itself when it reaches the same point; nothing waits.
     void end_frame();
 
     /// Wait until the board has run every line the host has (before saving,
@@ -97,10 +97,10 @@ public:
     void reply(u8 value);
 
 private:
-    static constexpr u32 kRing           = 128;  ///< > kReplyDelay + 1 line records
+    static constexpr u32 kRing           = 512;  ///< > kReplyDelay + 1 line records
     static constexpr u32 kBytesPerLine   = 8;   ///< 31,250 baud is ~1 byte per 8 lines
     static constexpr u32 kReplyCapacity  = 256;
-    static constexpr u32 kWakeBatch      = kReplyDelay / 2;
+    static constexpr u32 kWakeBatch      = 32;
     static_assert(kRing > kReplyDelay + 1);
     static_assert(kWakeBatch >= 1 && kWakeBatch < kReplyDelay);
 
@@ -117,6 +117,7 @@ private:
     void deliver_due(u64 through_line);
     void wait_for_board(u64 lines_done);
     void board_main();
+    void hand_over_if_due(u64 line);
     void stop();
 
     std::function<void(u32)> m_run;
@@ -143,6 +144,10 @@ private:
     std::atomic<u64> m_reply_tail{0};  ///< written by the host
     std::atomic<u64> m_replies_dropped{0};
 
+    /// The host line count at its last end_frame(): the board hands its
+    /// samples over on reaching it (threaded), so the host never waits for it.
+    std::atomic<u64>  m_handover_at{0};
+    u64               m_handed_at = 0;  ///< board-only: the last mark handed over
     std::atomic<u64>  m_published{0};  ///< lines the host has finished
     std::atomic<u64>  m_done{0};       ///< lines the board has finished
     std::atomic<u64>  m_board_wake_at{0};

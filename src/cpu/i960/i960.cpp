@@ -2313,6 +2313,9 @@ void I960::spin_visit()
     const auto mark = [&] {
         m_spin.icount       = m_icount;
         m_spin.instructions = m_instruction_count;
+#ifdef SM2_ARCADE1UP
+        m_spin.has_epoch = m_bus->stable_epoch(&m_spin.epoch);
+#endif
         for (u32 i = 0; i < m_spin.counters; ++i) {
             m_spin.value[i] = m_r[m_spin.counter[i]];
         }
@@ -2355,7 +2358,17 @@ void I960::spin_visit()
         m_spin.cycles = cycles;
     }
     // The timed pass lies in this slice, so its reads hold until it ends.
-    if (one_pass && m_spin.cycles > 0 && m_instruction_count - m_slice_start >= m_spin.length) {
+    bool reads_hold = m_instruction_count - m_slice_start >= m_spin.length;
+#ifdef SM2_ARCADE1UP
+    // Or it lies in an earlier one and nothing but the CPU can have changed
+    // what it read since: the bus's stable epoch is the same. Saves the two
+    // passes each 128-cycle slice otherwise spends re-timing an idle loop.
+    if (!reads_hold && m_spin.has_epoch) {
+        u64 epoch = 0;
+        reads_hold = m_bus->stable_epoch(&epoch) && epoch == m_spin.epoch;
+    }
+#endif
+    if (one_pass && m_spin.cycles > 0 && reads_hold) {
         const s32 skip = (m_icount - 1) / m_spin.cycles;
         if (skip > 0) {
             for (u32 i = 0; i < m_spin.counters; ++i) {

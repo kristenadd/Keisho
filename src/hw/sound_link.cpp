@@ -16,6 +16,7 @@
 //
 
 #include "hw/sound_link.h"
+#include "hw/geo_worker.h"
 
 #include "core/log.h"
 
@@ -162,12 +163,9 @@ void SoundLink::end_frame()
         m_frame_thread_ns = 0;
         return;
     }
-    // The board may still be a few lines into this frame: no wait, just take
-    // what it has made so far, between two of its lines.
-    if (m_hand_over) {
-        std::lock_guard<std::mutex> lock(m_board_mutex);
-        m_hand_over();
-    }
+    // The board may still be some lines short of this frame's end: it hands
+    // the frame's samples over when it gets there (hand_over_if_due).
+    m_handover_at.store(m_host_line, std::memory_order_release);
     m_frame_thread_ns = m_thread_ns.exchange(0);
 }
 
@@ -235,20 +233,35 @@ void SoundLink::reply(u8 value)
     m_reply_head.store(head + 1, std::memory_order_release);
 }
 
+void SoundLink::hand_over_if_due(u64 line)
+{
+    const u64 at = m_handover_at.load(std::memory_order_acquire);
+    if (at == line && at != m_handed_at) {
+        m_handed_at = at;
+        if (m_hand_over) {
+            m_hand_over();
+        }
+    }
+}
+
 void SoundLink::board_main()
 {
 #if defined(__ANDROID__)
     // A board that falls kReplyDelay lines behind stalls the emulation thread.
     setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -10);
 #endif
+    pin_current_thread(kWorkerCpus);
     u64 line = m_done.load();
+    m_handed_at = m_handover_at.load();
     for (;;) {
+        hand_over_if_due(line);
         u64 published = m_published.load(std::memory_order_acquire);
         if (line >= published) {
             if (m_quit.load()) {
                 return;
             }
             for (int i = 0; i < kSpinPolls && line >= published && !m_quit.load(); ++i) {
+                hand_over_if_due(line);
                 cpu_relax();
                 published = m_published.load(std::memory_order_acquire);
             }
@@ -277,6 +290,7 @@ void SoundLink::board_main()
                 m_run(record.cycles);
             }
             ++line;
+            hand_over_if_due(line);
             m_done.store(line);
             if (m_host_sleeping.load()) {
                 {

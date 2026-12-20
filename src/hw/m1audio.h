@@ -38,6 +38,7 @@
 #include "hw/ym3438.h"
 
 #include <functional>
+#include <mutex>
 #include <span>
 #include <vector>
 
@@ -97,11 +98,22 @@ public:
 #ifdef SM2_ARCADE1UP
     // The board runs on its own thread (SoundLink), so the host drains a
     // second buffer, filled by hand_over_samples() while the board is paused.
-    [[nodiscard]] std::span<const s16> pending_samples() const override { return m_ready; }
+    // hand_over_samples() runs on the board's thread at the end of each of
+    // its frames; the host takes what was handed over when it drains.
+    [[nodiscard]] std::span<const s16> pending_samples() const override
+    {
+        std::lock_guard<std::mutex> lock(m_handed_mutex);
+        m_ready.insert(m_ready.end(), m_handed.begin(), m_handed.end());
+        m_handed.clear();
+        return m_ready;
+    }
     void clear_pending_samples() override { m_ready.clear(); }
     void hand_over_samples()
     {
-        m_ready.insert(m_ready.end(), m_pending.begin(), m_pending.end());
+        {
+            std::lock_guard<std::mutex> lock(m_handed_mutex);
+            m_handed.insert(m_handed.end(), m_pending.begin(), m_pending.end());
+        }
         m_pending.clear();
     }
 #else
@@ -190,7 +202,9 @@ private:
 
     std::vector<s16> m_pending;
 #ifdef SM2_ARCADE1UP
-    std::vector<s16> m_ready;
+    mutable std::vector<s16> m_ready;   ///< host-only
+    mutable std::vector<s16> m_handed;  ///< board to host, under m_handed_mutex
+    mutable std::mutex       m_handed_mutex;
 #endif
 
     Counters m_counters;

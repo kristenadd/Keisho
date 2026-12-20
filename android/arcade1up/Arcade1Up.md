@@ -182,22 +182,31 @@ record a new one.
 
 ## How it reaches full speed
 
-Unthrottled, Daytona runs a race at about 74 fps and attract mode at 73,
-Sega Rally attract mode at 73, and Virtua Racing about 71 and 78, against
-57.52 needed; throttled, runs of two to three minutes show no frame written
-off. INDY 500 and Sega Touring Car Championship (Model 2B and 2C) don't have
-the geometry and 2D workers yet and run at about 37 and 41 fps. Everything
-below is behind `SM2_ARCADE1UP`:
+Unthrottled, Daytona runs at about 80 fps, Sega Rally and Virtua Racing well
+above 60, and INDY 500 a race at about 62 (its slowest second 58), against
+57.52 needed. Throttled, two-and-a-half-minute runs of Daytona, Sega Rally and
+Virtua Racing write off no frame; INDY 500 writes off about 4 in three
+minutes, all while parked on the grid facing the main grandstand, its
+heaviest view. Sega Touring Car Championship (Model 2C) doesn't have the
+geometry and 2D workers yet and averages about 53 Hz. Everything below is
+behind `SM2_ARCADE1UP`:
 
 - **Frames overlap.** The next frame is emulated on a worker thread (nice −10)
   while the GPU draws the current one, so what is shown is one frame behind
   the emulation.
+- **Each busy thread has its cores.** The emulation thread runs on core 3 and
+  the GL thread on core 2, each alone; the sound board and the geometry and
+  2D workers share cores 0 and 1. Left to the scheduler, five busy threads on
+  four cores kept the GL thread waiting 1–3 ms for a core after each frame.
 - **Geometry and triangulation** run on a worker at vblank, from a snapshot of
-  the display list (original Model 2 and Model 2A: Daytona and Sega Rally).
+  the display list (original Model 2, 2A and 2B: Daytona, Sega Rally and
+  INDY 500).
 - **The 2D tilemap layers** are composed on the CPU at vblank and uploaded,
   rather than on the GPU.
-- **Sound** runs its board on its own thread, with a sample hand-over buffer
-  and no frame barrier (Model 1 and Model 2 alike).
+- **Sound** runs its board on its own thread (Model 1 and Model 2 alike). The
+  board may trail the emulation by up to 256 scanlines, so its replies reach
+  the game 256 lines (about 4 ms) late, and it hands its samples over itself
+  at the end of each of its frames: the emulation never waits for it.
 - **Model 1** (Virtua Racing) runs its geometry pass and composes its 2D
   layers on two workers at vblank, beside the next frame's emulation, both
   shown a frame late; the overlay objects its geometry makes are drawn over
@@ -208,7 +217,19 @@ below is behind `SM2_ARCADE1UP`:
   orphaned GL buffers, blending only where needed, and texture reloads off
   the frame's critical path.
 - **The TGP copro** skips its stall loop.
-- **Profile-guided optimisation**, and `-Wl,-Bsymbolic-functions`.
+- **INDY 500's SHARC copro and i960** skip their waits. The SHARC's waits on
+  a flag input (its input FIFO empty) are skipped to the end of its time
+  slice at once, since only the i960 changes those flags, between slices.
+  The i960's existing spin-loop skip re-timed its wait for the next frame
+  in every 128-cycle slice; Model 2B now tells it when the values that loop
+  reads may have changed (only as a frame ends), so it skips at once. Its
+  polled registers (frame parity, copro status and FIFO, UART) skip the
+  memory map's window search. Output is unchanged.
+- **Compiled for the Cortex-A53** (`-march=armv8-a -mtune=cortex-a53`, 32-bit
+  Thumb-2: hardware divide and in-order scheduling; ARM mode measured
+  slower), without the stack protector, and `-Wl,-Bsymbolic-functions`.
+- **Profile-guided optimisation**, recorded on all five games (see
+  [README.md](README.md)): about 20% on each.
 - **Mali workarounds** in the shaders: no `readonly` across calls, 8×8
   compute groups.
 
