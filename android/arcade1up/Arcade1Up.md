@@ -182,16 +182,18 @@ record a new one.
 
 ## How it reaches full speed
 
-Unthrottled, Daytona runs a race at about 74 fps and attract mode at 73, and
-Virtua Racing about 71 and 78, against 57.52 needed; throttled, runs of two
-to three minutes show no frame written off. Everything below is behind
-`SM2_ARCADE1UP`:
+Unthrottled, Daytona runs a race at about 74 fps and attract mode at 73,
+Sega Rally attract mode at 73, and Virtua Racing about 71 and 78, against
+57.52 needed; throttled, runs of two to three minutes show no frame written
+off. INDY 500 and Sega Touring Car Championship (Model 2B and 2C) don't have
+the geometry and 2D workers yet and run at about 37 and 41 fps. Everything
+below is behind `SM2_ARCADE1UP`:
 
 - **Frames overlap.** The next frame is emulated on a worker thread (nice −10)
   while the GPU draws the current one, so what is shown is one frame behind
   the emulation.
 - **Geometry and triangulation** run on a worker at vblank, from a snapshot of
-  the display list.
+  the display list (original Model 2 and Model 2A: Daytona and Sega Rally).
 - **The 2D tilemap layers** are composed on the CPU at vblank and uploaded,
   rather than on the GPU.
 - **Sound** runs its board on its own thread, with a sample hand-over buffer

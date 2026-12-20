@@ -212,8 +212,14 @@ bool Model2::init(const rom::GameSpec& game, rom::RomSet roms)
     // texture ROM. Both are indexed as words, not bytes.
     m_rom_polygons = m_roms.region("polygons");
     m_rom_textures = m_roms.region("textures");
+#ifdef SM2_ARCADE1UP
+    m_geo_snapshot.assign(m_buffer_ram.size(), 0);
+    m_geometry.attach(as_words(m_rom_polygons), as_halfwords(m_rom_textures),
+                      m_geo_snapshot);
+#else
     m_geometry.attach(as_words(m_rom_polygons), as_halfwords(m_rom_textures),
                       m_buffer_ram);
+#endif
 
     // The sound board meets the CPU board only over the serial link: UART TX to
     // the SCSP's MIDI in, and MIDI out back to the UART's receiver.
@@ -277,12 +283,21 @@ void Model2::reset()
 
     m_video.reset();
     m_copro.reset();
+    geo_wait();
     m_geometry.reset();
 #ifdef SM2_ARCADE1UP
     m_sound_link.sync();
 #endif
     m_sound.reset();
     m_render_list.clear();
+#ifdef SM2_ARCADE1UP
+    m_render_shown.clear();
+    // No consumer result matches the cleared list.
+    m_geo_shown_job = ++m_geo_job;
+    m_compose_worker.wait();
+    m_layers_shown = -1;
+    m_layer_job    = false;
+#endif
 
     m_copro_debt    = 0;
     m_in_copro_sync = false;
@@ -528,16 +543,67 @@ void Model2::service_timers()
 
 void Model2::on_vblank_start()
 {
+#ifdef SM2_ARCADE1UP
+    // The last vblank's compose reads the tile RAM latched there: finish it
+    // before latching again, and show what it made.
+    m_compose_worker.wait();
+    if (m_layer_job) {
+        m_layers_shown = m_layer_write;
+        m_layer_write ^= 1;
+    }
+#endif
     if (m_video.latch_tile_ram()) ++m_tile_generation;
     // The geometry engine starts a new frame here, before the interrupt: the
     // vblank handler assumes its list has been consumed. Video control bit 0
     // selects 30 Hz geometry (even frames only; odd frames repeat).
     if ((m_videocontrol & 1) == 0 || (m_frames & 1) == 0) {
+        geo_wait();
         m_geometry.set_read_start_address(m_geo_read_start_address);
         m_geometry.set_crtc_offsets(m_video.crtc_x_offset(), m_video.crtc_y_offset());
+#ifdef SM2_ARCADE1UP
+        std::swap(m_render_shown, m_render_list);
+        m_geo_shown_job = m_geo_job;
+        const u64 job   = ++m_geo_job;
+        std::copy(m_buffer_ram.begin(), m_buffer_ram.end(), m_geo_snapshot.begin());
+        if (m_geo_consumer) {
+            constexpr usize kPolygonPalette = 0x1000;
+            m_geo_palette.clear();
+            if (m_palette_ram.size() > kPolygonPalette) {
+                const usize n = std::min<usize>(1024, m_palette_ram.size() - kPolygonPalette);
+                m_geo_palette.assign(m_palette_ram.begin() + kPolygonPalette,
+                                     m_palette_ram.begin() + kPolygonPalette + n);
+            }
+        }
+        m_geo_worker.launch([this, job] {
+            m_geometry.run(&m_render_list);
+            if (m_geo_consumer) {
+                m_geo_consumer(m_render_list, m_geo_palette, job);
+            }
+        });
+#else
         m_geometry.run(&m_render_list);
+#endif
     }
 
+#ifdef SM2_ARCADE1UP
+    // This frame's tilemap layers, from the tile RAM latched above: every
+    // frame, also when the geometry runs at 30 Hz.
+    {
+        if (m_palette_dirty) {
+            m_video.refresh_pens();
+            m_palette_dirty = false;
+        }
+        m_video.prepare_compose();
+        const std::span<const u32> pens = m_video.pens();
+        m_layer_pens.assign(pens.begin(), pens.end());
+        const usize pair = static_cast<usize>(m_layer_write);
+        m_compose_worker.launch([this, pair, mask_hidden = m_video.window_mask_a_hidden()] {
+            m_video.compose_into(m_video.tile_ram_shown(), mask_hidden, m_layer_pens,
+                                 m_layer_below[pair], m_layer_above[pair], m_layer_front[pair]);
+        });
+        m_layer_job = true;
+    }
+#endif
     raise_interrupt(1u << 0);
     // As in MAME's screen_vblank, the link board steps its ring protocol here.
     m_comm.vblank();
@@ -978,6 +1044,7 @@ u32 Model2::register_read(u32 address, u32 width)
 
     if (address >= kPolygonCount && address < kPolygonCount + 0x200000) {
         // Number of polygons in the current list. Only Sky Target reads it.
+        geo_wait();
         return m_geometry.polygon_count();
     }
 
@@ -1181,6 +1248,7 @@ void Model2::register_write(u32 address, u32 value, u32 width)
 
     if (address >= kZClip && address < kZClip + 4) {
         // 0xff disables clipping entirely.
+        geo_wait();
         m_geometry.set_z_clip(static_cast<u8>(value));
         return;
     }
@@ -1712,6 +1780,7 @@ void Model2::serialize(Archive& ar)
     m_io.serialize(ar);
     m_eeprom.serialize(ar);
     m_video.serialize(ar);
+    geo_wait();
     m_geometry.serialize(ar);
     m_comm.serialize(ar);
     m_uart.serialize(ar);
@@ -1786,6 +1855,7 @@ bool Model2::load_state_data(std::span<const u8> data)
     ++m_tile_generation;
     ++m_char_generation;
     m_palette_dirty = true;
+    geo_wait();
     m_render_list.clear();
     return true;
 }
