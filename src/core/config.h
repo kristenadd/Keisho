@@ -280,8 +280,8 @@ struct Config {
 
 #ifdef SM2_ARCADE1UP
     /// Shows the cabinet's wheel and pedals as read, top right: W -120..+120,
-    /// T and B 0..100.
-    bool cabinet_input_overlay = true;
+    /// T and B 0..100. Off unless turned on, for checking the controls.
+    bool cabinet_input_overlay = false;
 
     /// How much the Arcade1Up cabinet's wheel is softened about centre, 0..90
     /// percent. 0 is linear, the wheel's lock-to-lock travel mapped straight

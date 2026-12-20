@@ -57,9 +57,9 @@ What the controls do:
   or brake. (Before this, those D-pad presses snapped the car to full lock.)
 - **Pedals.** Each pedal's lowest reading seen counts as floored, since they do
   not all reach zero.
-- **Readout.** Top right: `W` the wheel, −120 (full left) to +120 (full
-  right), read before the curve; `T` and `B` the gas and brake, 0 to 100. Turn
-  it off with `cabinet_input_overlay = false`.
+- **Readout.** For checking the controls, `cabinet_input_overlay = true` shows
+  them top right: `W` the wheel, −120 (full left) to +120 (full right), read
+  before the curve; `T` and `B` the gas and brake, 0 to 100. Off by default.
 - **Keyboard.** A USB keyboard still works for Keisho's own keys: Esc quits a
   game launched directly, F8 shows the frame rate, F12 takes a screenshot.
 
@@ -135,7 +135,7 @@ changed in its menu; to edit it by hand, stop Keisho first.
 |---|---|---|
 | `brightness` | 0 | Model 1/2 black level, 0 (darkest) to 100. 50 matches an arcade capture. |
 | `wheel_cabinet_curve` | 50 | Steering softening about centre, 0 (linear) to 90. At 50 the centre turns half as quickly. |
-| `cabinet_input_overlay` | true | The W/T/B readout. |
+| `cabinet_input_overlay` | false | The W/T/B readout of the wheel and pedals. |
 | `wheel_steer_deadzone` | 0 | Percent of wheel travel about centre read as centre. |
 | `model1_rom_dir`, `model2_rom_dir` | `files/roms` | Where the archives are. Model 1 games (Virtua Racing) need the first set too. |
 
