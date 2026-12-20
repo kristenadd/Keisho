@@ -416,6 +416,10 @@ endif()
 if(SM2_PLATFORM_ANDROID)
     target_sources(sm2_osd PRIVATE osd/android_platform.cpp)
 endif()
+# The Arcade1Up Ridge Racer cabinet's wheel, pedals and buttons (-Parcade1up).
+if(SM2_ARCADE1UP)
+    target_sources(sm2_osd PRIVATE osd/arcade_cabinet.cpp)
+endif()
 # The host's application menu: a "Settings..." item on macOS, nothing elsewhere.
 if(SM2_PLATFORM_MACOS)
     target_sources(sm2_osd PRIVATE osd/app_menu_macos.mm)

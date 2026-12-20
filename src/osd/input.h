@@ -42,6 +42,9 @@ struct Inputs;
 
 namespace sm2::osd {
 
+#ifdef SM2_ARCADE1UP
+class ArcadeCabinet;
+#endif
 class LightGuns;
 class WheelForce;
 
@@ -190,7 +193,21 @@ public:
     [[nodiscard]] usize pad_count() const { return m_pads.size(); }
 
     /// True when any physical gamepad or wheel is connected.
-    [[nodiscard]] bool has_controller() const { return !m_pads.empty() || m_wheel.handle != nullptr; }
+    [[nodiscard]] bool has_controller() const
+    {
+        return !m_pads.empty() || m_wheel.handle != nullptr || cabinet_connected();
+    }
+
+    /// True on a cabinet whose own wheel, pedals and buttons drive player one
+    /// (see ArcadeCabinet); always false unless built with SM2_ARCADE1UP.
+    [[nodiscard]] bool cabinet_connected() const
+    {
+#ifdef SM2_ARCADE1UP
+        return m_cabinet != nullptr;
+#else
+        return false;
+#endif
+    }
 
     /// The lowest-numbered wheel button currently held, or -1 if none. The
     /// button-binding UI polls this to capture "press the button for X".
@@ -552,6 +569,11 @@ private:
 
     /// Read one driving control straight off the wheel, or a sentinel byte when
     /// the wheel has no axis for it. Steering is centred, pedals rest low.
+#ifdef SM2_ARCADE1UP
+    /// A driving control read off the cabinet's own wheel and pedals; false
+    /// without the cabinet or for any other control.
+    [[nodiscard]] bool sample_cabinet_channel(const rom::AnalogChannel& channel, u8* out) const;
+#endif
     [[nodiscard]] bool sample_wheel_channel(const rom::AnalogChannel& channel,
                                             u8* out) const;
 
@@ -636,6 +658,14 @@ private:
     /// path is used. Mutable because the const poll() drains their event queues.
 #ifdef SM2_HAVE_LIGHTGUNS
     mutable std::unique_ptr<LightGuns> m_guns;
+#endif
+
+#ifdef SM2_ARCADE1UP
+    /// The Arcade1Up cabinet's built-in controls, or null.
+    std::unique_ptr<ArcadeCabinet> m_cabinet;
+    /// The cabinet shifter's edge state for the sequential gate.
+    mutable bool m_cab_gear_up_held   = false;
+    mutable bool m_cab_gear_down_held = false;
 #endif
 
     /// Latest per-player aim in game-image space, for the crosshair overlay.
