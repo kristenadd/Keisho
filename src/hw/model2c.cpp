@@ -382,8 +382,14 @@ bool Model2C::init(const rom::GameSpec& game, rom::RomSet roms)
 
     m_rom_polygons = m_roms.region("polygons");
     m_rom_textures = m_roms.region("textures");
+#ifdef SM2_ARCADE1UP
+    m_geo_snapshot.assign(m_buffer_ram.size(), 0);
+    m_geometry.attach(as_words(m_rom_polygons), as_halfwords(m_rom_textures),
+                      m_geo_snapshot);
+#else
     m_geometry.attach(as_words(m_rom_polygons), as_halfwords(m_rom_textures),
                       m_buffer_ram);
+#endif
 
     m_sound.attach(m_roms.region("audiocpu"), m_roms.region("samples"));
     m_sound.attach_dsb(m_roms.region("dsbz80:mpegcpu"), m_roms.region("dsbz80:mpeg"));
@@ -445,12 +451,21 @@ void Model2C::reset()
 
     m_video.reset();
     m_copro.reset();
+    geo_wait();
     m_geometry.reset();
 #ifdef SM2_ARCADE1UP
     m_sound_link.sync();
 #endif
     m_sound.reset();
     m_render_list.clear();
+#ifdef SM2_ARCADE1UP
+    m_render_shown.clear();
+    // No consumer result matches the cleared list.
+    m_geo_shown_job = ++m_geo_job;
+    m_compose_worker.wait();
+    m_layers_shown = -1;
+    m_layer_job    = false;
+#endif
 
     m_copro_debt    = 0;
     m_in_copro_sync = false;
@@ -529,7 +544,21 @@ void Model2C::run_frame()
         while (m_cycles < line_end) {
             u64 target = std::min(line_end, next_timer_deadline());
             if (target <= m_cycles) target = m_cycles + 1;
+#ifdef SM2_ARCADE1UP
+            // A CPU parked in a spin loop (waiting for the next frame) leaves
+            // the copro alone and raises nothing itself. With no interrupt
+            // request latched (it would take one at once and leave the loop)
+            // and the UART quiet, nothing can reach it before the line ends
+            // or the next timer fires (target, already). Its slices then end
+            // where the CPU would anyway, so run it to there in one: the
+            // same instructions, without thousands of slice round trips.
+            if (target > m_cycles + kCoproInterleave
+                && (m_intreq != 0 || !m_cpu.parked() || !m_uart.quiet_for(target - m_cycles))) {
+                target = m_cycles + kCoproInterleave;
+            }
+#else
             target = std::min(target, m_cycles + kCoproInterleave);
+#endif
             if (m_pending_intena_valid) {
                 target = std::min(target, std::max(m_pending_intena_cycle, m_cycles + 1));
             }
@@ -644,13 +673,65 @@ void Model2C::service_timers()
 
 void Model2C::on_vblank_start()
 {
+#ifdef SM2_ARCADE1UP
+    // The last vblank's compose reads the tile RAM latched there: finish it
+    // before latching again, and show what it made.
+    m_compose_worker.wait();
+    if (m_layer_job) {
+        m_layers_shown = m_layer_write;
+        m_layer_write = (m_layer_write + 1) % static_cast<int>(kLayerSets);
+    }
+#endif
     if (m_video.latch_tile_ram()) ++m_tile_generation;
     if ((m_videocontrol & 1) == 0 || (m_frames & 1) == 0) {
+        geo_wait();
         m_geometry.set_read_start_address(m_geo_read_start_address);
         // The CRTC sync registers shift the projected image, as on every board.
         m_geometry.set_crtc_offsets(m_video.crtc_x_offset(), m_video.crtc_y_offset());
+#ifdef SM2_ARCADE1UP
+        std::swap(m_render_shown, m_render_list);
+        m_geo_shown_job = m_geo_job;
+        const u64 job   = ++m_geo_job;
+        std::copy(m_buffer_ram.begin(), m_buffer_ram.end(), m_geo_snapshot.begin());
+        if (m_geo_consumer) {
+            constexpr usize kPolygonPalette = 0x1000;
+            m_geo_palette.clear();
+            if (m_palette_ram.size() > kPolygonPalette) {
+                const usize n = std::min<usize>(1024, m_palette_ram.size() - kPolygonPalette);
+                m_geo_palette.assign(m_palette_ram.begin() + kPolygonPalette,
+                                     m_palette_ram.begin() + kPolygonPalette + n);
+            }
+        }
+        m_geo_worker.launch([this, job] {
+            m_geometry.run(&m_render_list);
+            if (m_geo_consumer) {
+                m_geo_consumer(m_render_list, m_geo_palette, job);
+            }
+        });
+#else
         m_geometry.run(&m_render_list);
+#endif
     }
+
+#ifdef SM2_ARCADE1UP
+    // This frame's tilemap layers, from the tile RAM latched above: every
+    // frame, also when the geometry runs at 30 Hz.
+    {
+        if (m_palette_dirty) {
+            m_video.refresh_pens();
+            m_palette_dirty = false;
+        }
+        m_video.prepare_compose();
+        const std::span<const u32> pens = m_video.pens();
+        m_layer_pens.assign(pens.begin(), pens.end());
+        const usize pair = static_cast<usize>(m_layer_write);
+        m_compose_worker.launch([this, pair, mask_hidden = m_video.window_mask_a_hidden()] {
+            m_video.compose_into(m_video.tile_ram_shown(), mask_hidden, m_layer_pens,
+                                 m_layer_below[pair], m_layer_above[pair], m_layer_front[pair]);
+        });
+        m_layer_job = true;
+    }
+#endif
     raise_interrupt(1u << 0);
     // Steps the link ring protocol, after the geometry pass and interrupt as in MAME.
     m_comm.vblank();
@@ -1032,6 +1113,7 @@ u32 Model2C::register_read(u32 address, u32 width)
     }
 
     if (address >= kPolygonCount && address < kPolygonCount + 0x200000) {
+        geo_wait();
         return m_geometry.polygon_count();
     }
 
@@ -1176,6 +1258,7 @@ void Model2C::register_write(u32 address, u32 value, u32 width)
     if (in_mirrored(address, 0x01070000, 4, 0x100000)) return;
 
     if (address >= kZClip && address < kZClip + 4) {
+        geo_wait();
         m_geometry.set_z_clip(static_cast<u8>(value));
         return;
     }
@@ -1268,6 +1351,15 @@ const u8* Model2C::hot_read(u32 address, u32 width) const
     if (const u32 offset = address - kWorkRam; offset < 0x100000) {
         return offset + width <= m_work_ram.size() ? m_work_ram.data() + offset : nullptr;
     }
+#ifdef SM2_ARCADE1UP
+    // Scratch RAM: a plain burst window, as resolve() maps it, and read
+    // thousands of times a frame by STCC.
+    if (const u32 offset = address - kScratchRam; offset < 0x40000) {
+        return offset + width <= m_scratch_ram.size() * sizeof(m_scratch_ram[0])
+                   ? reinterpret_cast<const u8*>(m_scratch_ram.data()) + offset
+                   : nullptr;
+    }
+#endif
     return nullptr;
 }
 
@@ -1276,6 +1368,13 @@ u8* Model2C::hot_write(u32 address, u32 width)
     if (const u32 offset = address - kWorkRam; offset < 0x100000) {
         return offset + width <= m_work_ram.size() ? m_work_ram.data() + offset : nullptr;
     }
+#ifdef SM2_ARCADE1UP
+    if (const u32 offset = address - kScratchRam; offset < 0x40000) {
+        return offset + width <= m_scratch_ram.size() * sizeof(m_scratch_ram[0])
+                   ? reinterpret_cast<u8*>(m_scratch_ram.data()) + offset
+                   : nullptr;
+    }
+#endif
     return nullptr;
 }
 
@@ -1309,6 +1408,15 @@ u32 Model2C::fetch32(u32 address)
     return v;
 }
 
+#ifdef SM2_ARCADE1UP
+namespace {
+constexpr bool polled_register(u32 address)
+{
+    return address - kVideoRegs < 0x40 || address - kCoproFifo < 0x4000;
+}
+}  // namespace
+
+#endif
 u32 Model2C::read32(u32 address)
 {
     charge_area(address);
@@ -1317,6 +1425,11 @@ u32 Model2C::read32(u32 address)
         std::memcpy(&v, p, sizeof(v));
         return v;
     }
+#ifdef SM2_ARCADE1UP
+    // The frame parity and the copro status and FIFO, polled thousands of
+    // times a frame: registers, which resolve() would only rule out.
+    if (polled_register(address)) return register_read(address, 4);
+#endif
     const Window w = resolve(address);
     if (w.base != nullptr && w.size >= 4) return load32(w.base);
     return register_read(address, 4);
@@ -1374,7 +1487,12 @@ std::pair<u32, u16> Model2C::read32_flags(u32 address)
         std::memcpy(&v, p, sizeof(v));
         return {v, cpu::kBusFlagBurst};
     }
+#ifdef SM2_ARCADE1UP
+    // As read32(): registers resolve() would only rule out.
+    const Window w = polled_register(address) ? Window{} : resolve(address);
+#else
     const Window w = resolve(address);
+#endif
     if (w.base != nullptr && w.size >= 4) {
         if ((w.flags & cpu::kBusFlagBurst) == 0) ++m_no_burst_reads[address >> 20];
         return {load32(w.base), w.flags};
@@ -1628,6 +1746,7 @@ void Model2C::serialize(Archive& ar)
     m_io.serialize(ar);
     m_eeprom.serialize(ar);
     m_video.serialize(ar);
+    geo_wait();
     m_geometry.serialize(ar);
     m_comm.serialize(ar);
     m_uart.serialize(ar);
@@ -1709,6 +1828,7 @@ bool Model2C::load_state_data(std::span<const u8> data)
     ++m_tile_generation;
     ++m_char_generation;
     m_palette_dirty = true;
+    geo_wait();
     m_render_list.clear();
     return true;
 }

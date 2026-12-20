@@ -72,6 +72,14 @@ public:
     /// bits are gated by the command register's enables.
     [[nodiscard]] bool txrdy() const { return m_tx_holding_empty && tx_enabled(); }
     [[nodiscard]] bool rxrdy() const { return m_rx_full && rx_enabled(); }
+#ifdef SM2_ARCADE1UP
+    /// True if run() changes nothing in the next `host_cycles`: no byte is
+    /// being shifted out, or it finishes later than that.
+    [[nodiscard]] bool quiet_for(u64 host_cycles) const
+    {
+        return m_tx_remaining == 0 || m_tx_remaining > host_cycles;
+    }
+#endif
 
     /// A byte arriving now would be latched, not dropped. Lets a sender pace
     /// itself to the reader (the Model 3 sound board feeding the DSB).

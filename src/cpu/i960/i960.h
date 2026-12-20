@@ -116,6 +116,24 @@ public:
     /// Stop and resume execution, for the HALT line the copro FIFO drives.
     void set_halted(bool halted) { m_halted = halted; }
     [[nodiscard]] bool halted() const { return m_halted; }
+#ifdef SM2_ARCADE1UP
+    /// True while the CPU is part-way through a pass of a timed spin loop
+    /// whose reads the bus says cannot have changed (stable_epoch) since that
+    /// pass began. spin_analyse() admits only loops whose exit depends on
+    /// those reads and on registers the loop leaves alone, so the CPU will
+    /// go on spinning, touching nothing outside itself, until the epoch moves
+    /// or an interrupt is taken.
+    [[nodiscard]] bool parked() const
+    {
+        if (!m_spin.valid || m_spin.cycles <= 0 || !m_spin.has_epoch || m_halted || m_faulted
+            || m_stall_state.burst_mode || m_IP < m_spin.head || m_IP > m_spin.tail
+            || m_instruction_count - m_spin.instructions > m_spin.length) {
+            return false;
+        }
+        u64 epoch = 0;
+        return m_bus->stable_epoch(&epoch) && epoch == m_spin.epoch;
+    }
+#endif
 
     /// Fetch straight from host memory inside this window (0: main ROM,
     /// 1: work RAM, same bounds as hot_read); elsewhere fetch uses the Bus.

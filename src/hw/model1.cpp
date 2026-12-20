@@ -417,7 +417,7 @@ void Model1::on_vblank()
     m_compose_worker.wait();
     if (m_layer_job) {
         m_layers_shown = m_layer_write;
-        m_layer_write ^= 1;
+        m_layer_write = (m_layer_write + 1) % static_cast<int>(kLayerSets);
         m_layer_job = false;
     }
 #endif

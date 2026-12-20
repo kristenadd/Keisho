@@ -538,7 +538,7 @@ void Model2Original::on_vblank_start()
     m_compose_worker.wait();
     if (m_layer_job) {
         m_layers_shown = m_layer_write;
-        m_layer_write ^= 1;
+        m_layer_write = (m_layer_write + 1) % static_cast<int>(kLayerSets);
     }
 #endif
     if (m_video.latch_tile_ram()) ++m_tile_generation;

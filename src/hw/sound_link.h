@@ -29,11 +29,12 @@
 //   - A reply the board makes while running line s reaches the host at the end
 //     of line s + kReplyDelay - 1 rather than s. The delay is fixed, so a run
 //     does not depend on how the threads were scheduled.
-//   - end_frame() hands the board's samples so far to the host (the board's
-//     hand_over); the rest of the frame's come with the next. Nothing waits
-//     for the board at the frame boundary; sync() does, before a save, load
-//     or reset.
-// kReplyDelay lines is about seven bytes' time at 31,250 baud.
+//   - end_frame() marks where the frame ends; the board hands its samples
+//     over (hand_over) when it reaches that line. Nothing waits for the board
+//     at the frame boundary; sync() does, before a save, load or reset.
+// kReplyDelay lines is about 6.5 ms, some twenty bytes' time at 31,250 baud:
+// slack for a sound board that runs in bursts (STCC's keeps most of a core
+// busy), while the CPU board, sending a few bytes a frame, rarely notices.
 
 #pragma once
 
@@ -51,7 +52,7 @@ namespace sm2::hw {
 class SoundLink {
 public:
     /// Lines the board may trail the host by, and so the reply delay.
-    static constexpr u32 kReplyDelay = 256;
+    static constexpr u32 kReplyDelay = 384;
 
     SoundLink() = default;
     ~SoundLink();

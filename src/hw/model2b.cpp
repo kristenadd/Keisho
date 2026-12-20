@@ -628,7 +628,21 @@ void Model2B::run_frame()
         while (m_cycles < line_end) {
             u64 target = std::min(line_end, next_timer_deadline());
             if (target <= m_cycles) target = m_cycles + 1;
+#ifdef SM2_ARCADE1UP
+            // A CPU parked in a spin loop (waiting for the next frame) leaves
+            // the copro alone and raises nothing itself. With no interrupt
+            // request latched (it would take one at once and leave the loop)
+            // and the UART quiet, nothing can reach it before the line ends
+            // or the next timer fires (target, already). Its slices then end
+            // where the CPU would anyway, so run it to there in one: the
+            // same instructions, without thousands of slice round trips.
+            if (target > m_cycles + kCoproInterleave
+                && (m_intreq != 0 || !m_cpu.parked() || !m_uart.quiet_for(target - m_cycles))) {
+                target = m_cycles + kCoproInterleave;
+            }
+#else
             target = std::min(target, m_cycles + kCoproInterleave);
+#endif
             if (m_pending_intena_valid) {
                 target = std::min(target, std::max(m_pending_intena_cycle, m_cycles + 1));
             }
@@ -748,7 +762,7 @@ void Model2B::on_vblank_start()
     m_compose_worker.wait();
     if (m_layer_job) {
         m_layers_shown = m_layer_write;
-        m_layer_write ^= 1;
+        m_layer_write = (m_layer_write + 1) % static_cast<int>(kLayerSets);
     }
 #endif
     if (m_video.latch_tile_ram()) ++m_tile_generation;

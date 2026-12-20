@@ -559,9 +559,13 @@ private:
     mutable GeometryConsumer m_geo_consumer;
     mutable GeoWorker m_geo_worker;
 
-    std::array<std::vector<u32>, 2> m_layer_below;
-    std::array<std::vector<u32>, 2> m_layer_above;
-    std::array<std::vector<u8>, 2>  m_layer_front;
+    /// Three sets, not two: the GL thread uploads the shown set while the
+    /// next frame runs, and that frame's vblank starts composing into the
+    /// set after; with two it could tear a late upload.
+    static constexpr usize kLayerSets = 3;
+    std::array<std::vector<u32>, kLayerSets> m_layer_below;
+    std::array<std::vector<u32>, kLayerSets> m_layer_above;
+    std::array<std::vector<u8>, kLayerSets>  m_layer_front;
     std::vector<u32>                m_layer_pens;
     int                             m_layer_write  = 0;
     int                             m_layers_shown = -1;

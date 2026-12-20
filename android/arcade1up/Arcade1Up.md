@@ -187,9 +187,9 @@ above 60, and INDY 500 a race at about 62 (its slowest second 58), against
 57.52 needed. Throttled, two-and-a-half-minute runs of Daytona, Sega Rally and
 Virtua Racing write off no frame; INDY 500 writes off about 4 in three
 minutes, all while parked on the grid facing the main grandstand, its
-heaviest view. Sega Touring Car Championship (Model 2C) doesn't have the
-geometry and 2D workers yet and averages about 53 Hz. Everything below is
-behind `SM2_ARCADE1UP`:
+heaviest view, and Sega Touring Car Championship about 8, all at its
+rolling start with the whole field in view. Everything below is behind
+`SM2_ARCADE1UP`:
 
 - **Frames overlap.** The next frame is emulated on a worker thread (nice −10)
   while the GPU draws the current one, so what is shown is one frame behind
@@ -199,14 +199,17 @@ behind `SM2_ARCADE1UP`:
   2D workers share cores 0 and 1. Left to the scheduler, five busy threads on
   four cores kept the GL thread waiting 1–3 ms for a core after each frame.
 - **Geometry and triangulation** run on a worker at vblank, from a snapshot of
-  the display list (original Model 2, 2A and 2B: Daytona, Sega Rally and
-  INDY 500).
+  the display list (every Model 2 board: Daytona, Sega Rally, INDY 500 and
+  STCC).
 - **The 2D tilemap layers** are composed on the CPU at vblank and uploaded,
-  rather than on the GPU.
+  rather than on the GPU, into three sets of buffers in turn, so a set is
+  never recomposed while the GL thread may still be uploading it.
 - **Sound** runs its board on its own thread (Model 1 and Model 2 alike). The
-  board may trail the emulation by up to 256 scanlines, so its replies reach
-  the game 256 lines (about 4 ms) late, and it hands its samples over itself
-  at the end of each of its frames: the emulation never waits for it.
+  board may trail the emulation by up to 384 scanlines, so its replies reach
+  the game 384 lines (about 6.5 ms) late, and it hands its samples over
+  itself at the end of each of its frames: the emulation waits for it only
+  when it falls further behind (STCC's board, with its MPEG music board,
+  keeps most of a core busy).
 - **Model 1** (Virtua Racing) runs its geometry pass and composes its 2D
   layers on two workers at vblank, beside the next frame's emulation, both
   shown a frame late; the overlay objects its geometry makes are drawn over
@@ -217,14 +220,19 @@ behind `SM2_ARCADE1UP`:
   orphaned GL buffers, blending only where needed, and texture reloads off
   the frame's critical path.
 - **The TGP copro** skips its stall loop.
-- **INDY 500's SHARC copro and i960** skip their waits. The SHARC's waits on
-  a flag input (its input FIFO empty) are skipped to the end of its time
-  slice at once, since only the i960 changes those flags, between slices.
-  The i960's existing spin-loop skip re-timed its wait for the next frame
-  in every 128-cycle slice; Model 2B now tells it when the values that loop
-  reads may have changed (only as a frame ends), so it skips at once. Its
-  polled registers (frame parity, copro status and FIFO, UART) skip the
-  memory map's window search. Output is unchanged.
+- **INDY 500's and STCC's waits are skipped** (Model 2B and 2C). The SHARC's
+  waits on a flag input (its input FIFO empty) are skipped to the end of its
+  time slice at once, since only the i960 changes those flags, between
+  slices. The i960's existing spin-loop skip re-timed its wait for the next
+  frame in every 128-cycle slice; the board now tells it when the values
+  that loop reads may have changed (only as a frame ends), so it skips at
+  once. While it is parked there, with no interrupt latched and the UART
+  quiet, its slice runs to the end of the scanline (or the next timer)
+  rather than 128 cycles: nothing can reach it before then, so it stops at
+  the same instruction, without thousands of slice round trips. Polled
+  registers (frame parity, copro status and FIFO) skip the memory map's
+  window search, and STCC's scratch RAM is on the fast path. Output is
+  unchanged.
 - **Compiled for the Cortex-A53** (`-march=armv8-a -mtune=cortex-a53`, 32-bit
   Thumb-2: hardware divide and in-order scheduling; ARM mode measured
   slower), without the stack protector, and `-Wl,-Bsymbolic-functions`.
