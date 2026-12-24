@@ -65,7 +65,8 @@ What the controls do:
 
 ## Games and their settings
 
-The cabinet holds the four Model 2 racers and Virtua Racing (Model 1):
+The cabinet holds the four Model 2 racers, and Virtua Racing and Virtua
+Formula (Model 1):
 
 | Game | Set | Difficulties | Free play |
 |---|---|---|---|
@@ -74,6 +75,7 @@ The cabinet holds the four Model 2 racers and Virtua Racing (Model 1):
 | INDY 500 | `indy500` | veryeasy, easy, normal, hard, hardest | coin setting #27 |
 | Sega Touring Car Championship | `stcc` | easy, normal, hard, hardest | coin setting #27 |
 | Virtua Racing (Model 1) | `vr` | easy, normal, hard, hardest | coin setting #27 |
+| Virtua Formula (Model 1) | `vformula` | easy, normal, hard, hardest | coin setting #27 |
 
 Every game is set in its own test menu to free play, USA (Indy 500 was
 already USA) and attract sound on. Virtua Racing has no attract sound
@@ -81,7 +83,10 @@ setting; its MONITOR is set to 4:3 NORMAL, for the cabinet's 4:3 screen, from
 the 16:9 WIDE it comes with. Its test menu only keeps a change when you leave
 GAME SYSTEM through EXIT and answer YES to SAVE THE CHANGE.
 
-Virtua Racing needs `model1io.zip` beside `vr.zip`, and `model1_rom_dir` set
+Virtua Formula has attract sound on, LINK ID at NO LINK and no MONITOR
+setting, and its test menu asks to save the same way.
+
+Virtua Racing and Virtua Formula need `model1io.zip` beside their archives, and `model1_rom_dir` set
 in `keisho.ini`. A game keeps these in its NVRAM, so each
 difficulty is a pair of files, `<game>.nv` and `<game>.eeprom`, in
 `settings/<game>/<difficulty>/`. The copies in this folder
@@ -103,7 +108,7 @@ adb shell am start -n io.github.keisho_emu.keisho/.KeishoActivity \
 
 | Extra | Meaning |
 |---|---|
-| `game` | The set name: `daytona`, `srallyc`, `indy500`, `stcc`, `vr`. Keisho finds the archive in its ROM folder. |
+| `game` | The set name: `daytona`, `srallyc`, `indy500`, `stcc`, `vr`, `vformula`. Keisho finds the archive in its ROM folder. |
 | `difficulty` | Optional. A folder in `settings/<game>/`: `easy`, `normal`, `hard`, `hardest`, or `veryeasy` for Indy 500. Case, spaces and `_` are ignored, so `Very Easy` works. |
 | `rom` | Instead of `game`: a path to the archive. |
 | `arguments` | Optional. More command-line options, in one string. |
@@ -148,7 +153,7 @@ Everything is under `/sdcard/Android/data/io.github.keisho_emu.keisho/files/`:
 
 | Path | |
 |---|---|
-| `roms/` | `daytona.zip`, `srallyc.zip`, `indy500.zip`, `stcc.zip`, `vr.zip` and `model1io.zip` |
+| `roms/` | `daytona.zip`, `srallyc.zip`, `indy500.zip`, `stcc.zip`, `vr.zip`, `vformula.zip` and `model1io.zip` |
 | `saves/` | The NVRAM a game uses when started with no difficulty (NORMAL settings to begin with) |
 | `settings/<game>/<difficulty>/` | Each difficulty's settings, and its own times when started with `difficulty` |
 | `keisho.ini` | Settings |
