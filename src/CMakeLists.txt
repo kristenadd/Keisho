@@ -28,6 +28,10 @@ add_library(sm2_core STATIC
 )
 target_include_directories(sm2_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(sm2_core PRIVATE sm2_warnings)
+if(SM2_ARCADE1UP)
+    # Saves that survive the cabinet being switched off.
+    target_sources(sm2_core PRIVATE core/safe_file.cpp)
+endif()
 # Winsock for core/net.cpp. net.cpp also names these via #pragma comment(lib),
 # but that is MSVC-only; naming them here covers clang-cl and MinGW too.
 if(WIN32)

@@ -15,6 +15,9 @@
 // that licence. See LICENSE and NOTICE.
 //
 #include "core/config.h"
+#ifdef SM2_ARCADE1UP
+#include "core/safe_file.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -1344,10 +1347,14 @@ bool save_config(const std::string& path, const Config& config)
         std::filesystem::create_directories(file.parent_path(), error);
     }
 
+#ifdef SM2_ARCADE1UP
+    std::ostringstream out;
+#else
     std::ofstream out(path, std::ios::trunc);
     if (!out) {
         return false;
     }
+#endif
 
     const auto wheel_button = [&](Config::WheelRole role) {
         return config.wheel_buttons[cfg_role(role)];
@@ -1524,7 +1531,12 @@ bool save_config(const std::string& path, const Config& config)
         write_pad_layout(out, layout);
     }
 
+#ifdef SM2_ARCADE1UP
+    const std::string text = out.str();
+    return out.good() && core::write_file_safely(path, text.data(), text.size());
+#else
     return out.good();
+#endif
 }
 
 namespace {

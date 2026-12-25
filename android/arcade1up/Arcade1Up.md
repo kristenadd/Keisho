@@ -160,6 +160,12 @@ Everything is under `/sdcard/Android/data/io.github.keisho_emu.keisho/files/`:
 | `settings/<game>/<difficulty>/` | Each difficulty's settings, and its own times when started with `difficulty` |
 | `keisho.ini` | Settings |
 
+The cabinet is usually switched off at the wall, so this build saves settings
+and NVRAM safely (`src/core/safe_file.cpp`): it writes `<file>.tmp`, waits for
+it to reach storage, then renames it over the old file. A power cut leaves the
+old file or the new one, never an empty one. A leftover `.tmp` is harmless; the
+next save replaces it.
+
 To put a game back to a difficulty's original settings (forgetting its
 times), stop Keisho and copy that folder from `android/arcade1up/settings/`
 in the repository:

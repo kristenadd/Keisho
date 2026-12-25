@@ -18,6 +18,9 @@
 
 #include "core/archive.h"
 #include "core/log.h"
+#ifdef SM2_ARCADE1UP
+#include "core/safe_file.h"
+#endif
 #include "hw/save_state_io.h"
 
 #include <algorithm>
@@ -895,10 +898,14 @@ void Model1::save_nvram() const
     std::filesystem::create_directories(m_nvram_directory, error);
     const std::filesystem::path base = m_nvram_directory;
     const std::filesystem::path path = base / (m_game.name + ".nv");
+#ifdef SM2_ARCADE1UP
+    (void)core::write_file_safely(path.string(), m_nvram.data(), m_nvram.size());
+#else
     if (std::FILE* handle = std::fopen(path.string().c_str(), "wb")) {
         std::fwrite(m_nvram.data(), 1, m_nvram.size(), handle);
         std::fclose(handle);
     }
+#endif
     const std::string eeprom = (base / (m_game.name + ".eeprom")).string();
     (void)(m_uses_io2 ? m_ioboard2.eeprom().save(eeprom) : m_ioboard.eeprom().save(eeprom));
 }

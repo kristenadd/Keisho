@@ -68,6 +68,9 @@
 #include "core/archive.h"
 #include "hw/model3/byteswap.h"
 #include "core/log.h"
+#ifdef SM2_ARCADE1UP
+#include "core/safe_file.h"
+#endif
 #include "hw/save_state_io.h"
 
 #include <algorithm>
@@ -1434,12 +1437,16 @@ void Model3::save_nvram() const
     std::filesystem::create_directories(m_nvram_directory, error);
     const std::filesystem::path path = std::filesystem::path(m_nvram_directory) / (m_game.name + ".nv");
     const std::vector<u8> image = nvram_image();
+#ifdef SM2_ARCADE1UP
+    (void)core::write_file_safely(path.string(), image.data(), image.size());
+#else
     if (std::FILE* handle = std::fopen(path.string().c_str(), "wb")) {
         std::fwrite(image.data(), 1, image.size(), handle);
         std::fclose(handle);
     } else {
         SM2_WARN("model3: cannot write NVRAM '%s'", path.string().c_str());
     }
+#endif
 }
 
 // =============================================================================

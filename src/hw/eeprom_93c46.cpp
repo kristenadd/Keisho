@@ -18,6 +18,9 @@
 
 #include "core/archive.h"
 #include "core/log.h"
+#ifdef SM2_ARCADE1UP
+#include "core/safe_file.h"
+#endif
 
 #include <cstdio>
 #include <cstring>
@@ -273,6 +276,9 @@ bool Eeprom93c46::load(const std::string& path)
 
 bool Eeprom93c46::save(const std::string& path) const
 {
+#ifdef SM2_ARCADE1UP
+    return core::write_file_safely(path, m_memory.data(), kByteCount);
+#else
     std::FILE* handle = std::fopen(path.c_str(), "wb");
     if (handle == nullptr) {
         SM2_WARN("could not write eeprom to '%s'", path.c_str());
@@ -281,6 +287,7 @@ bool Eeprom93c46::save(const std::string& path) const
     const usize written = std::fwrite(m_memory.data(), 1, kByteCount, handle);
     std::fclose(handle);
     return written == kByteCount;
+#endif
 }
 
 void Eeprom93c46::serialize(Archive& ar)
