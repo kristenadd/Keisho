@@ -52,7 +52,9 @@ What the controls do:
   centre, so small turns steer less; full lock is still full lock. Its strength
   is `wheel_cabinet_curve`.
 - **The wheel's D-pad.** Turned far enough, the cabinet's wheel also sends
-  Android D-pad left/right, for menus. The cabinet build ignores arrow keys for
+  Android D-pad left/right, for menus, from an input device named `umidokey2`.
+  The cabinet build ignores that device completely: its events are dropped and
+  it takes no player slot. It also ignores arrow keys from any device for
   steering, and its wheel and pedals always override any other steering, gas
   or brake. (Before this, those D-pad presses snapped the car to full lock.)
 - **Pedals.** Each pedal's lowest reading seen counts as floored, since they do

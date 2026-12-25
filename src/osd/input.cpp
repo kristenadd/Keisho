@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace sm2::osd {
 namespace {
@@ -220,6 +221,16 @@ bool is_gun_named(SDL_JoystickID id)
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return lower.find("gun") != std::string::npos || lower.find("aimtrak") != std::string::npos;
 }
+
+#ifdef SM2_ARCADE1UP
+/// The cabinet's wheel repeated as key presses, which Android lists as a
+/// gamepad. KeishoActivity drops its events; it must not take a player either.
+bool is_cabinet_key_device(SDL_JoystickID id)
+{
+    const char* name = SDL_GetJoystickNameForID(id);
+    return name != nullptr && std::string_view(name) == "umidokey2";
+}
+#endif
 
 /// A simulated panel spring: zero in a small deadzone, rising to `full` part
 /// way to lock. Signed like the deflection.
@@ -549,6 +560,12 @@ void Input::add_gamepad(SDL_JoystickID id)
                     [id](const Pad& pad) { return pad.id == id; })) {
         return;
     }
+#ifdef SM2_ARCADE1UP
+    if (is_cabinet_key_device(id)) {
+        SM2_INFO("cabinet: umidokey2 is ignored");
+        return;
+    }
+#endif
     if (is_wheel_typed(id)) {
         SM2_DEBUG("joystick %u type=%d treated as a wheel, not a gamepad",
                   static_cast<unsigned>(id), static_cast<int>(SDL_GetJoystickTypeForID(id)));
@@ -694,6 +711,11 @@ void Input::add_wheel(SDL_JoystickID id)
     if (m_wheel.handle != nullptr) {
         return;  // One wheel, driving player one, is all a Model 2 cabinet wires.
     }
+#ifdef SM2_ARCADE1UP
+    if (is_cabinet_key_device(id)) {
+        return;
+    }
+#endif
 
     // UNKNOWN passes: it only reaches here when nothing else claimed the device.
     // A named device skips the check, having whatever type uinput gave it.

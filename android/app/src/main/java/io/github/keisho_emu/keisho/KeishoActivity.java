@@ -10,6 +10,10 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
@@ -44,6 +48,31 @@ public class KeishoActivity extends SDLActivity {
                 requestPermissions(needed.toArray(new String[0]), REQ_LEGACY_STORAGE);
             }
         }
+    }
+
+    /**
+     * The Arcade1Up cabinet repeats its wheel as key presses from an input
+     * device named "umidokey2". Keisho reads the wheel itself, so the cabinet
+     * build ignores that device (Input::add_gamepad() skips it as a pad too).
+     */
+    private static boolean isIgnoredDevice(InputEvent event) {
+        if (!BuildConfig.ARCADE1UP) {
+            return false;
+        }
+        InputDevice device = event.getDevice();
+        return device != null && "umidokey2".equals(device.getName());
+    }
+
+    // Ignored events count as handled, or Android can turn them into others
+    // (an unhandled gamepad B becomes BACK).
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        return isIgnoredDevice(event) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return isIgnoredDevice(event) || super.dispatchGenericMotionEvent(event);
     }
 
     @Override
