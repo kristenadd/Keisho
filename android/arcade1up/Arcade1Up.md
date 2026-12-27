@@ -67,7 +67,7 @@ What the controls do:
 
 ## Games and their settings
 
-The cabinet holds the four Model 2 racers, and Virtua Racing and Virtua
+The cabinet holds six Model 2 racers, and Virtua Racing and Virtua
 Formula (Model 1):
 
 | Game | Set | Difficulties | Free play |
@@ -76,6 +76,8 @@ Formula (Model 1):
 | Sega Rally Championship | `srallyc` | easy, normal, hard, hardest | coin setting #26 |
 | INDY 500 | `indy500` | veryeasy, easy, normal, hard, hardest | coin setting #27 |
 | Sega Touring Car Championship | `stcc` | easy, normal, hard, hardest | coin setting #27 |
+| Super GT 24h | `sgt24h` | easy, normal, hard, hardest | FREE PLAY on, in COIN ASSIGNMENTS |
+| Over Rev | `overrev` | easy, normal, hard, veryhard | coin setting FREEPLAY, after #14 |
 | Virtua Racing (Model 1) | `vr` | easy, normal, hard, hardest | coin setting #27 |
 | Virtua Formula (Model 1) | `vformula` | easy, normal, hard, hardest | coin setting #27 |
 
@@ -84,6 +86,11 @@ already USA) and attract sound on. Virtua Racing has no attract sound
 setting; its MONITOR is set to 4:3 NORMAL, for the cabinet's 4:3 screen, from
 the 16:9 WIDE it comes with. Its test menu only keeps a change when you leave
 GAME SYSTEM through EXIT and answer YES to SAVE THE CHANGE.
+
+Super GT 24h and Over Rev come set to JAPAN; both are set to USA, with DEMO
+SOUND on. Only GAME DIFFICULTY differs between their folders: Super GT 24h's
+CPU CAR LEVEL and Over Rev's TIME DIFFICULTY stay at the middle setting they
+come with. Both choose from their menus with the wheel and the gas pedal.
 
 Virtua Formula has attract sound on, LINK ID at NO LINK and no MONITOR
 setting, and its test menu asks to save the same way.
@@ -110,8 +117,8 @@ adb shell am start -n io.github.keisho_emu.keisho/.KeishoActivity \
 
 | Extra | Meaning |
 |---|---|
-| `game` | The set name: `daytona`, `srallyc`, `indy500`, `stcc`, `vr`, `vformula`. Keisho finds the archive in its ROM folder. |
-| `difficulty` | Optional. A folder in `settings/<game>/`: `easy`, `normal`, `hard`, `hardest`, or `veryeasy` for Indy 500. Case, spaces and `_` are ignored, so `Very Easy` works. |
+| `game` | The set name: `daytona`, `srallyc`, `indy500`, `stcc`, `sgt24h`, `overrev`, `vr`, `vformula`. Keisho finds the archive in its ROM folder. |
+| `difficulty` | Optional. A folder in `settings/<game>/`: `easy`, `normal`, `hard`, `hardest`, `veryeasy` for Indy 500, or `veryhard` for Over Rev (which has no `hardest`). Case, spaces and `_` are ignored, so `Very Easy` works. |
 | `rom` | Instead of `game`: a path to the archive. |
 | `arguments` | Optional. More command-line options, in one string. |
 
@@ -155,7 +162,7 @@ Everything is under `/sdcard/Android/data/io.github.keisho_emu.keisho/files/`:
 
 | Path | |
 |---|---|
-| `roms/` | `daytona.zip`, `srallyc.zip`, `indy500.zip`, `stcc.zip`, `vr.zip`, `vformula.zip` and `model1io.zip` |
+| `roms/` | `daytona.zip`, `srallyc.zip`, `indy500.zip`, `stcc.zip`, `sgt24h.zip`, `overrev.zip`, `vr.zip`, `vformula.zip` and `model1io.zip` |
 | `saves/` | The NVRAM a game uses when started with no difficulty (NORMAL settings to begin with) |
 | `settings/<game>/<difficulty>/` | Each difficulty's settings, and its own times when started with `difficulty` |
 | `keisho.ini` | Settings |
@@ -201,8 +208,10 @@ above 60, and INDY 500 a race at about 62 (its slowest second 58), against
 Virtua Racing write off no frame; INDY 500 writes off about 4 in three
 minutes, all while parked on the grid facing the main grandstand, its
 heaviest view, and Sega Touring Car Championship about 8, all at its
-rolling start with the whole field in view. Everything below is behind
-`SM2_ARCADE1UP`:
+rolling start with the whole field in view. Super GT 24h and
+Over Rev hold full speed in a scripted race on their first course; unthrottled,
+it runs at about 75 to 80 fps, with the slowest second at 59 in both.
+Everything below is behind `SM2_ARCADE1UP`:
 
 - **Frames overlap.** The next frame is emulated on a worker thread (nice −10)
   while the GPU draws the current one, so what is shown is one frame behind
@@ -228,10 +237,20 @@ rolling start with the whole field in view. Everything below is behind
   shown a frame late; the overlay objects its geometry makes are drawn over
   the finished layers. Its geometry skips clipping for quads wholly on screen
   and sorts (depth, index) pairs.
-- **Drawing** uses a depth-ordered fill (early-Z for opaque runs; a depth
-  pre-pass and an EQUAL colour pass for alpha), one program per opaque run,
-  orphaned GL buffers, blending only where needed, and texture reloads off
-  the frame's critical path.
+- **Drawing** uses a depth-ordered fill (early-Z for the opaque runs, then the
+  alpha-tested ones, each drawn once), orphaned GL buffers, blending only
+  where needed, and texture reloads off the frame's critical path.
+- **Solid textures are drawn as opaque.** Over Rev and Super GT 24h flag nearly
+  every polygon as see-through, which cost the GPU 15 of its 18 ms a frame.
+  Once the texture sheets have settled, the geometry worker checks whether any
+  texel a polygon can reach (its texture's mipmap levels at its depth) is
+  transparent; if none is, its alpha test could never discard. If the sheets
+  change, those polygons go back to the alpha test until they are checked again.
+- **One texture fetch per filtered mipmap level, not four.** The decoded sheets
+  hold each pair of texels with its neighbours (`texel_decode.comp`), and two
+  cut-down pixel programs leave out what a run cannot need (`SM2_SOLID`,
+  `SM2_PLAIN` in `polygon.frag`). A race frame's 3D takes the GPU about
+  7 ms in those two games.
 - **The TGP copro** skips its stall loop.
 - **INDY 500's and STCC's waits are skipped** (Model 2B and 2C). The SHARC's
   waits on a flag input (its input FIFO empty) are skipped to the end of its
@@ -249,7 +268,7 @@ rolling start with the whole field in view. Everything below is behind
 - **Compiled for the Cortex-A53** (`-march=armv8-a -mtune=cortex-a53`, 32-bit
   Thumb-2: hardware divide and in-order scheduling; ARM mode measured
   slower), without the stack protector, and `-Wl,-Bsymbolic-functions`.
-- **Profile-guided optimisation**, recorded on all five games (see
+- **Profile-guided optimisation**, recorded on seven of the games (see
   [README.md](README.md)): about 20% on each.
 - **Mali workarounds** in the shaders: no `readonly` across calls, 8×8
   compute groups.

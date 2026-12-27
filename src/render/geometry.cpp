@@ -26,6 +26,7 @@
 #include "render/texture_replace.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 
@@ -132,6 +133,116 @@ PolyParams describe_polygon(const hw::RenderPolygon& poly, const hw::Model2Video
         poly, [&](u32 base) { return video.polygon_colour_components(base); });
 }
 
+#ifdef SM2_ARCADE1UP
+void TexelHoles::build(std::span<const u32> words, u64 texture_generation)
+{
+    // Two containers (a halfword each, four texels) to a word.
+    constexpr usize kWords = static_cast<usize>(kColumns) * kRows * 2 / 2;
+    generation = texture_generation;
+    bits.assign(kWords / 16, 0);
+    for (usize i = 0; i < std::min(kWords, words.size()); i += 16) {
+        const usize count = std::min<usize>(16, words.size() - i);
+        u32 out = 0;
+        for (usize k = 0; k < count; ++k) {
+            const u32 w     = words[i + k];
+            const u32 pairs = w & (w >> 1);
+            const u32 holes = pairs & (pairs >> 2) & 0x11111111u;
+            out |= (static_cast<u32>((holes & 0xffffu) != 0)
+                    | (static_cast<u32>((holes >> 16) != 0) << 1))
+                << (k * 2);
+        }
+        bits[i / 16] = out;
+    }
+}
+
+bool TexelHoles::any(u32 sheet, u32 x, u32 y, u32 width, u32 height) const
+{
+    // The right half of a logical sheet is the bottom half of the stored one.
+    if (x < 1024 && x + width > 1024) {
+        return any(sheet, x, y, 1024 - x, height)
+            || any(sheet, 1024, y, x + width - 1024, height);
+    }
+    const u32 fold = x >= 1024 ? 1024 : 0;
+    x -= fold;
+    if (x + width > 1024 || y + height > 2048 || bits.empty()) {
+        return true;  // off the sheet: leave it to the shader
+    }
+    const u32 first = x >> 1;
+    const u32 last  = (x + width - 1) >> 1;
+    for (u32 row = y & ~1u; row < y + height; row += 2) {
+        const usize base = (static_cast<usize>(sheet) * kRows + ((row ^ fold) >> 1))
+                         * (kColumns / 32);
+        for (u32 word = first / 32; word <= last / 32; ++word) {
+            u32 mask = ~0u;
+            if (word == first / 32) mask &= ~0u << (first & 31);
+            if (word == last / 32) mask &= ~0u >> (31 - (last & 31));
+            if ((bits[base + word] & mask) != 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void SolidTextures::use(std::shared_ptr<const TexelHoles> holes)
+{
+    if (holes == m_holes) {
+        return;
+    }
+    m_holes = std::move(holes);
+    m_known.clear();
+    m_last_key = ~u64{0};
+}
+
+bool SolidTextures::solid(const PolyParams& params, float near, float far)
+{
+    if (!m_holes || !(near > 0.0F) || !(far >= near)) {
+        return false;
+    }
+    // The shader's level of detail (polygon.frag's fastLog2 less the bias, 128
+    // to a level), rounded outwards by a sixteenth of a level: more than its
+    // table and the interpolated depth can be off by.
+    constexpr float kMargin = 8.0F;
+    const float bias  = static_cast<float>(params.tex_lod);
+    const s32 deepest = static_cast<s32>((params.flags >> kMaxLevelShift) & 0xf);
+    const s32 mml_min = static_cast<s32>(std::floor(std::log2(near) * 256.0F - bias - kMargin));
+    const s32 mml_max = static_cast<s32>(std::ceil(std::log2(far) * 256.0F - bias + kMargin));
+    const u32 first   = static_cast<u32>(std::clamp(mml_min >> 7, 0, deepest));
+    const u32 last    = static_cast<u32>(std::clamp((mml_max >> 7) + 1, 0, deepest));
+    const bool micro  = (params.flags & kFlagMicro) != 0 && mml_min < 0;
+    const u32  sheet = (params.flags & kFlagSheet) != 0 ? 1 : 0;
+    // Everything that places a texel, in steps of 32 (128 for the microtexture).
+    u64 key = 0;
+    const auto field = [&key](u32 value, u32 width) { key = (key << width) | value; };
+    field(params.tex_width / 32, 8);
+    field(params.tex_height / 32, 8);
+    field(params.tex_x / 32, 6);
+    field(params.tex_y / 32, 5);
+    field(sheet, 1);
+    field(micro ? 1 : 0, 1);
+    field(micro ? params.micro_x / 128 : 0, 1);
+    field(micro ? params.micro_y / 128 : 0, 2);
+    field(first, 4);
+    field(last, 4);
+    if (key == m_last_key) {
+        return m_last_solid;
+    }
+    m_last_key = key;
+    if (const auto known = m_known.find(key); known != m_known.end()) {
+        return m_last_solid = known->second;
+    }
+    // Every level the shader can filter, placed as its filterLevel() does.
+    bool holes = micro && m_holes->any(sheet ^ 1, params.micro_x, params.micro_y, 128, 128);
+    for (u32 level = first; level <= last && !holes; ++level) {
+        holes = m_holes->any(sheet ^ (level & 1), ((params.tex_x - 2048u) >> level) & 2047u,
+                             ((params.tex_y - 1024u) >> level) & 1023u,
+                             params.tex_width >> level, params.tex_height >> level);
+    }
+    m_known.emplace(key, !holes);
+    return m_last_solid = !holes;
+}
+#endif
+
 namespace {
 
 /// triangulate() over `list`, with the polygon parameters from
@@ -139,7 +250,11 @@ namespace {
 template <class Describe>
 TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& describe,
                                    bool* warned, bool blend_translucency,
-                                   [[maybe_unused]] bool depth_ordered)
+                                   [[maybe_unused]] bool depth_ordered
+#ifdef SM2_ARCADE1UP
+                                   , SolidTextures* solid_textures = nullptr
+#endif
+                                   )
 {
     TriangulatedFrame frame;
 
@@ -160,6 +275,15 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
     // allows.
     std::vector<Vertex> alpha_vertices;
     std::vector<Batch>  alpha_batches;
+    // Those whose texture turns out to have nothing to discard: a third kind,
+    // drawn as opaque if the sheets are still the ones checked. Over Rev and
+    // Super GT 24h flag almost every polygon translucent, and drawing them all
+    // twice (pre-pass, then colour) took the cabinet's GPU 15 ms a frame.
+    std::vector<Vertex> solid_vertices;
+    std::vector<Batch>  solid_batches;
+    if (solid_textures != nullptr) {
+        frame.holes_generation = solid_textures->generation();
+    }
 #endif
 
     for (const hw::RenderPolygon& poly : list.polygons) {
@@ -186,7 +310,8 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
 
         const u32 triangles = static_cast<u32>(poly.num_vertices) - 2u;
 #ifdef SM2_ARCADE1UP
-        const usize pending_vertices = frame.vertices.size() + alpha_vertices.size();
+        const usize pending_vertices = frame.vertices.size() + alpha_vertices.size()
+                                     + solid_vertices.size();
 #else
         const usize pending_vertices = frame.vertices.size();
 #endif
@@ -254,14 +379,32 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
         // cabinet's Mali driver ~400 draws and ~170 program switches a frame in
         // Daytona USA. With the depth-buffer fill mask, drawing order does not
         // matter, so the two kinds go to separate run lists.
-        std::vector<Vertex>& out_vertices = can_early ? frame.vertices : alpha_vertices;
-        std::vector<Batch>&  out_batches  = can_early ? frame.batches : alpha_batches;
+        bool solid = false;
+        if (!can_early && solid_textures != nullptr && params.replace == 0
+            && (params.flags & (kFlagChecker | kFlagTextured)) == kFlagTextured) {
+            float near = poly.v[0].p[0];
+            float far  = near;
+            for (u32 corner = 1; corner < poly.num_vertices; ++corner) {
+                near = std::min(near, poly.v[corner].p[0]);
+                far  = std::max(far, poly.v[corner].p[0]);
+            }
+            solid = solid_textures->solid(params, near, far);
+        }
+        if (solid) {
+            frame.solid_polygons.push_back(index);
+        }
+        std::vector<Vertex>& out_vertices = can_early ? frame.vertices
+                                          : solid     ? solid_vertices
+                                                      : alpha_vertices;
+        std::vector<Batch>&  out_batches  = can_early ? frame.batches
+                                          : solid     ? solid_batches
+                                                      : alpha_batches;
         if (out_batches.empty() || out_batches.back().scissor.x != scissor.x
             || out_batches.back().scissor.y != scissor.y
             || out_batches.back().scissor.width != scissor.width
             || out_batches.back().scissor.height != scissor.height) {
             out_batches.push_back(
-                Batch{scissor, static_cast<u32>(out_vertices.size()), 0, can_early});
+                Batch{scissor, static_cast<u32>(out_vertices.size()), 0, can_early, false, solid});
         }
         emit_fan(out_vertices);
         out_batches.back().vertex_count =
@@ -290,13 +433,19 @@ TriangulatedFrame triangulate_with(const hw::RenderList& list, const Describe& d
     }
 
 #ifdef SM2_ARCADE1UP
-    // Opaque runs, then the runs that can discard, then the blended ones.
-    const u32 alpha_base = static_cast<u32>(frame.vertices.size());
-    frame.vertices.insert(frame.vertices.end(), alpha_vertices.begin(), alpha_vertices.end());
-    for (Batch batch : alpha_batches) {
-        batch.first_vertex += alpha_base;
-        frame.batches.push_back(batch);
-    }
+    // Opaque runs, then the solid ones, then the runs that can discard, then
+    // the blended ones.
+    const auto append = [&frame](const std::vector<Vertex>& vertices,
+                                 const std::vector<Batch>&  batches) {
+        const u32 base = static_cast<u32>(frame.vertices.size());
+        frame.vertices.insert(frame.vertices.end(), vertices.begin(), vertices.end());
+        for (Batch batch : batches) {
+            batch.first_vertex += base;
+            frame.batches.push_back(batch);
+        }
+    };
+    append(solid_vertices, solid_batches);
+    append(alpha_vertices, alpha_batches);
 #endif
     for (auto it = deferred.rbegin(); it != deferred.rend(); ++it) {
         const ScissorRect& scissor = it->scissor;
@@ -352,7 +501,8 @@ TriangulatedFrame triangulate_list(const hw::RenderList&  list,
                                    std::span<const u16>   polygon_palette,
                                    bool*                  warned,
                                    bool                   blend_translucency,
-                                   bool                   depth_ordered)
+                                   bool                   depth_ordered,
+                                   SolidTextures*         solid)
 {
     // Model2Video::polygon_colour_components over a copy of the 3D palette.
     const auto colour = [&](u32 base) -> u32 {
@@ -366,7 +516,7 @@ TriangulatedFrame triangulate_list(const hw::RenderList&  list,
     };
     return triangulate_with(
         list, [&](const hw::RenderPolygon& poly) { return describe_polygon_with(poly, colour); },
-        warned, blend_translucency, depth_ordered);
+        warned, blend_translucency, depth_ordered, solid);
 }
 #endif
 

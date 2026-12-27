@@ -76,9 +76,11 @@ void Poly3DPass::shutdown()
         m_polygon_program_early = 0;
     }
 #ifdef SM2_ARCADE1UP
-    if (m_polygon_program_prepass != 0) {
-        DeleteProgram(m_polygon_program_prepass);
-        m_polygon_program_prepass = 0;
+    for (u32* program : {&m_polygon_program_solid, &m_polygon_program_alpha}) {
+        if (*program != 0) {
+            DeleteProgram(*program);
+            *program = 0;
+        }
     }
 #endif
     if (m_decode_program != 0) {
@@ -129,15 +131,21 @@ bool Poly3DPass::create_programs()
 
 #ifdef SM2_ARCADE1UP
     if (!is_gl41()) {
-        const std::string fragment_source_prepass = prepare_gl_source(
-            shaders::kPolygonFragGlsl, active_version_directive(), "SM2_ALPHA_PREPASS");
-        m_polygon_program_prepass =
-            compile_program(vertex_source.c_str(), fragment_source_prepass.c_str());
-        if (m_polygon_program_prepass != 0) {
-            UniformBlockBinding(m_polygon_program_prepass,
-                                GetUniformBlockIndex(m_polygon_program_prepass, "Push"), 4);
-        } else {
-            SM2_WARN("gl: no alpha pre-pass program; the 3D keeps the stencil fill mask");
+        const auto plain = [&](const char* source, const char* defines) {
+            const std::string fragment =
+                prepare_gl_source(source, active_version_directive(), defines);
+            const u32 program = compile_program(vertex_source.c_str(), fragment.c_str());
+            if (program != 0) {
+                UniformBlockBinding(program, GetUniformBlockIndex(program, "Push"), 4);
+            }
+            return program;
+        };
+        m_polygon_program_solid = plain(shaders::kPolygonFragEarlyGlsl,
+                                        "SM2_EARLY_FRAGMENT_TESTS 1\n#define SM2_PLAIN 1\n"
+                                        "#define SM2_SOLID");
+        m_polygon_program_alpha = plain(shaders::kPolygonFragGlsl, "SM2_PLAIN");
+        if (!depth_ordered()) {
+            SM2_WARN("gl: no cabinet 3D programs; the 3D keeps the stencil fill mask");
         }
     }
 #endif
@@ -206,6 +214,13 @@ bool Poly3DPass::create_buffers()
 
     GenTextures(1, &m_decoded_texture);
     BindTexture(GL_TEXTURE_2D_ARRAY, m_decoded_texture);
+#ifdef SM2_ARCADE1UP
+    // A pixel to a pair of texels and their neighbours: texel_decode.comp.
+    if (!gl41) {
+        TexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_R32UI, static_cast<GLsizei>(kDecodedWidth),
+                     static_cast<GLsizei>(kDecodedHeight * 2), 2);
+    } else
+#endif
     TexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA8UI, static_cast<GLsizei>(kDecodedWidth),
                 static_cast<GLsizei>(kDecodedHeight), 2);
     TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -244,6 +259,7 @@ void Poly3DPass::refresh_machine_data(const hw::Model2MachineBase& machine,
                 std::fill(out + count, out + kSheetWords, 0u);
             }
             m_texture_upload_pending = true;
+            m_texture_age            = 0;
             m_texture_generation     = machine.texture_generation();
         }
     }
@@ -287,10 +303,16 @@ void Poly3DPass::decode_textures()
 {
     UseProgram(m_decode_program);
     BindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_sheets_buffer.handle);
+#ifdef SM2_ARCADE1UP
+    BindImageTexture(1, m_decoded_texture, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_R32UI);
+    constexpr u32 kRows = kDecodedHeight * 2;
+#else
     BindImageTexture(1, m_decoded_texture, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA8UI);
+    constexpr u32 kRows = kDecodedHeight;
+#endif
 
     const u32 groups_x = (kDecodedWidth + kGlComputeGroup - 1) / kGlComputeGroup;
-    const u32 groups_y = (kDecodedHeight + kGlComputeGroup - 1) / kGlComputeGroup;
+    const u32 groups_y = (kRows + kGlComputeGroup - 1) / kGlComputeGroup;
     DispatchCompute(groups_x, groups_y, 2);
 
     // The polygon pass samples this image next.
@@ -376,15 +398,19 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
     bool pretriangulated = false;
     if (machine != nullptr && machine->pipelined_3d() && !m_atlas_live) {
         m_pre->blend.store(m_blend_translucency, std::memory_order_relaxed);
-        m_pre->depth_ordered.store(m_polygon_program_prepass != 0, std::memory_order_relaxed);
+        m_pre->depth_ordered.store(depth_ordered(), std::memory_order_relaxed);
         if (!machine->has_geometry_consumer()) {
             machine->set_geometry_consumer(
                 [pre = m_pre](const hw::RenderList& list, std::span<const u16> palette, u64 job) {
                     const usize slot = static_cast<usize>(job & 1);
                     pre->job[slot].store(~u64{0}, std::memory_order_relaxed);
+                    {
+                        std::lock_guard<std::mutex> lock(pre->holes_mutex);
+                        pre->solid.use(pre->holes);
+                    }
                     pre->frames[slot] = render::triangulate_list(
                         list, palette, &pre->warned, pre->blend.load(std::memory_order_relaxed),
-                        pre->depth_ordered.load(std::memory_order_relaxed));
+                        pre->depth_ordered.load(std::memory_order_relaxed), &pre->solid);
                     pre->job[slot].store(job, std::memory_order_release);
                 });
         }
@@ -394,13 +420,23 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
             std::swap(m_frame_geometry, m_pre->frames[slot]);
             m_pre->job[slot].store(~u64{0}, std::memory_order_relaxed);
             pretriangulated = true;
+            // Solid runs are opaque ones, unless the sheets have changed since
+            // they were checked: then the alpha test decides, as ever.
+            if (m_frame_geometry.holes_generation == m_texture_generation) {
+                for (render::Batch& batch : m_frame_geometry.batches) {
+                    batch.early = batch.early || batch.solid;
+                }
+                for (const u32 index : m_frame_geometry.solid_polygons) {
+                    m_frame_geometry.polygons[index].flags &= ~render::kFlagTranslucent;
+                }
+            }
         }
     }
     if (!pretriangulated) {
         m_frame_geometry = render::triangulate(machine, video, &m_capacity_warned,
                                                m_atlas_live ? m_replacements : nullptr,
                                                m_blend_translucency,
-                                               m_polygon_program_prepass != 0);
+                                               depth_ordered());
     }
 #else
     m_frame_geometry = render::triangulate(machine, video, &m_capacity_warned,
@@ -414,6 +450,23 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
     // next frame: this reads only m_frame_geometry, and the cabinet's driver
     // spends real CPU time on vertex uploads.
     m_upload_pending = true;
+}
+
+// Finds the transparent texels of new sheets for the geometry worker, on the GL
+// thread beside the emulation. Only once the sheets have settled: the attract
+// loops reload them many times a second, and the scan takes a few milliseconds.
+void Poly3DPass::refresh_holes()
+{
+    constexpr u32 kSettledFrames = 4;
+    if (m_holes_generation == m_texture_generation || m_texture_words.empty()
+        || ++m_texture_age < kSettledFrames) {
+        return;
+    }
+    auto holes = std::make_shared<render::TexelHoles>();
+    holes->build(m_texture_words, m_texture_generation);
+    m_holes_generation = m_texture_generation;
+    std::lock_guard<std::mutex> lock(m_pre->holes_mutex);
+    m_pre->holes = std::move(holes);
 }
 
 void Poly3DPass::upload_geometry()
@@ -446,6 +499,7 @@ void Poly3DPass::draw_polygons()
         m_sheets_buffer.write(m_texture_words.data(), m_texture_words.size() * sizeof(u32));
         decode_textures();
     }
+    refresh_holes();
 #endif
     // Runs between draw_below() and draw_above(), blending straight onto the
     // below-tilemap already in the framebuffer, so colour is not cleared.
@@ -477,11 +531,11 @@ void Poly3DPass::draw_polygons()
     BindBufferBase(GL_UNIFORM_BUFFER, 4, m_polygon_push_ubo);
 
 #ifdef SM2_ARCADE1UP
-    const bool depth_ordered = m_polygon_program_prepass != 0;
+    const bool ordered = depth_ordered();
 #else
-    constexpr bool depth_ordered = false;
+    constexpr bool ordered = false;
 #endif
-    if (!depth_ordered) {
+    if (!ordered) {
         // The fill mask: polygons arrive nearest first, and a fragment draws only
         // where nothing has drawn yet, claiming the pixel when it does.
         Enable(GL_STENCIL_TEST);
@@ -536,7 +590,7 @@ void Poly3DPass::draw_polygons()
     EnableVertexAttribArray(3);
 
 #ifdef SM2_ARCADE1UP
-    if (depth_ordered) {
+    if (ordered) {
         draw_depth_ordered();
         return;
     }
@@ -579,10 +633,9 @@ void Poly3DPass::draw_polygons()
 // polygon's depth is its place in the list (polygon.vert), so "the first
 // polygon to keep a pixel has it" is a LESS depth test, whatever the drawing
 // order: opaque runs draw with early fragment tests (the Mali GPU then skips
-// every covered pixel), and runs that can discard take a depth-only pre-pass
-// that stops at the alpha test, then a colour pass that shades only where each
-// polygon won (EQUAL). triangulate() orders the runs opaque, discarding,
-// blended. Three or four program switches a frame instead of hundreds.
+// every covered pixel), then the runs that can discard, which write their depth
+// only where they keep the pixel. triangulate() orders the runs opaque,
+// discarding, blended. A few program switches a frame instead of hundreds.
 void Poly3DPass::draw_depth_ordered()
 {
     const std::vector<render::Batch>& batches = m_frame_geometry.batches;
@@ -607,38 +660,29 @@ void Poly3DPass::draw_depth_ordered()
     // a plain write: off, which lets the Mali GPU kill hidden fragments early.
     Disable(GL_BLEND);
 
+    // The cut-down programs have no texture enhancements.
+    const bool plain          = !m_atlas_live && m_texture_quality <= 1;
+    const u32  opaque_program = plain ? m_polygon_program_solid : m_polygon_program_early;
+    const u32  alpha_program  = plain ? m_polygon_program_alpha : m_polygon_program;
+
     usize index = 0;
     if (index < count && batches[index].early) {
-        UseProgram(m_polygon_program_early);
+        UseProgram(opaque_program);
         for (; index < count && batches[index].early; ++index) {
             draw(batches[index]);
         }
     }
 
-    const usize alpha_begin = index;
-    while (index < count && !batches[index].early && !batches[index].blended) {
-        ++index;
-    }
-    if (index > alpha_begin) {
-        UseProgram(m_polygon_program_prepass);
-        ColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        for (usize i = alpha_begin; i < index; ++i) {
-            draw(batches[i]);
-        }
-        ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        UseProgram(m_polygon_program_early);
-        DepthFunc(GL_EQUAL);
-        DepthMask(GL_FALSE);
-        for (usize i = alpha_begin; i < index; ++i) {
-            draw(batches[i]);
+    if (index < count) {
+        UseProgram(alpha_program);
+        for (; index < count && !batches[index].blended; ++index) {
+            draw(batches[index]);
         }
     }
 
     if (index < count) {
         // Blended: over whatever won the pixel, tested against its place.
         Enable(GL_BLEND);
-        UseProgram(m_polygon_program);
-        DepthFunc(GL_LESS);
         DepthMask(GL_FALSE);
         for (; index < count; ++index) {
             draw(batches[index]);

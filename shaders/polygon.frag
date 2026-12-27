@@ -54,6 +54,14 @@
 layout(early_fragment_tests) in;
 #endif
 
+// The Arcade1Up cabinet's GLES path. Poly3DPass also builds two cut-down
+// programs for it, with the same result for the polygons they are given:
+//   SM2_PLAIN  no custom textures and no anisotropic taps
+//   SM2_SOLID  as well, only polygons that neither discard nor blend
+#if defined(SM2_TARGET_GL) && defined(SM2_ARCADE1UP) && !defined(SM2_GL41)
+#define CABINET 1
+#endif
+
 layout(location = 0) in vec2      vTexel;
 layout(location = 1) in flat uint vPolygon;
 
@@ -232,6 +240,21 @@ const uint kFlagDirect      = 1u << 14;
 /// level's odd base position work out.
 ///
 /// `sheet` is the array layer, 0 or 1.
+#ifdef CABINET
+/// The texel at x,y with its right, lower and lower right neighbours, in the
+/// nibbles at bits 0, 4, 16 and 20 (texel_decode.comp's cabinet layout).
+uint fetchCell(uint sheet, uint baseX, uint baseY, uint x, uint y)
+{
+    uint x2 = baseX + x;
+    uint y2 = baseY + y;
+    if (x2 >= 1024u) {
+        x2 -= 1024u;
+        y2 ^= 1024u;
+    }
+    return texelFetch(uSheets, ivec3(int(x2 >> 1), int(y2), int(sheet)), 0).r
+           >> ((x2 & 1u) << 2);
+}
+#else
 uint fetchTexel(uint sheet, uint baseX, uint baseY, uint x, uint y)
 {
     uint x2 = baseX + x;
@@ -247,11 +270,17 @@ uint fetchTexel(uint sheet, uint baseX, uint baseY, uint x, uint y)
     const uint rowOdd = ((y2 & 1u) == 0u) ? nibbles.y : nibbles.w;  // odd-x column
     return ((x2 & 1u) == 0u) ? row : rowOdd;
 }
+#endif
 
 /// Fixed-point interpolation on one eight-bit lane, as the hardware model does it.
 int lerp8(int x, int y, int a)
 {
+#ifdef CABINET
+    // Both ends are 0..255 and a is 0..256, so the mask never does anything.
+    return x + (((y - x) * a) >> 8);
+#else
     return (x + (((y - x) * a) >> 8)) & 0xff;
+#endif
 }
 
 /// The same on a texel's two lanes at once.
@@ -359,10 +388,31 @@ ivec2 filterLevel(PolyParams p, int level, int u, int v, bool translucent)
     }
 
     // Four bits scaled to eight, so the filter has somewhere to interpolate.
+#ifdef CABINET
+    // One fetch has all four, except where smooth wrapping takes the far pair
+    // from the texture's other edge.
+    uint cell00 = fetchCell(sheet, texX, texY, u0, v0);
+    uint cell01 = cell00 >> 4;
+    uint cell10 = cell00 >> 16;
+    uint cell11 = cell00 >> 20;
+    if (u1 < u0) {
+        cell01 = fetchCell(sheet, texX, texY, u1, v0);
+        cell11 = cell01 >> 16;
+    }
+    if (v1 < v0) {
+        cell10 = fetchCell(sheet, texX, texY, u0, v1);
+        cell11 = (u1 < u0) ? fetchCell(sheet, texX, texY, u1, v1) : cell10 >> 4;
+    }
+    ivec2 tex00 = ivec2(int((cell00 & 0xfu) << 4), 0);
+    ivec2 tex01 = ivec2(int((cell01 & 0xfu) << 4), 0);
+    ivec2 tex10 = ivec2(int((cell10 & 0xfu) << 4), 0);
+    ivec2 tex11 = ivec2(int((cell11 & 0xfu) << 4), 0);
+#else
     ivec2 tex00 = ivec2(int(fetchTexel(sheet, texX, texY, u0, v0)) << 4, 0);
     ivec2 tex01 = ivec2(int(fetchTexel(sheet, texX, texY, u1, v0)) << 4, 0);
     ivec2 tex10 = ivec2(int(fetchTexel(sheet, texX, texY, u0, v1)) << 4, 0);
     ivec2 tex11 = ivec2(int(fetchTexel(sheet, texX, texY, u1, v1)) << 4, 0);
+#endif
 
     if (translucent) {
         tex00.y = (tex00.x != kTransparent) ? kOpaque : 0;
@@ -574,33 +624,34 @@ void main()
     const vec2  texelUV     = vec2(interp.x, interp.y) * zRecon;
 #endif
 
+#ifndef SM2_PLAIN
     const vec2 texelDx = dFdx(texelUV);
     const vec2 texelDy = dFdy(texelUV);
+#endif
 
     // Translucency by stipple: a checkerboard locked to the native pixel grid,
     // so it does not get finer at higher render scales.
+#ifndef SM2_SOLID
     const ivec2 nativePix = ivec2(gl_FragCoord.xy) / int(pc.renderScale);
     if ((p.flags & kFlagChecker) != 0u
         && ((nativePix.x ^ nativePix.y) & 1) == 0) {
         DISCARD;
     }
-#ifdef SM2_ALPHA_PREPASS
-    // The cabinet's depth pre-pass for polygons that discard (Poly3DPass): only
-    // whether the pixel is kept matters, so stop once that is known.
-    if ((p.flags & kFlagTextured) == 0u || (p.flags & kFlagTranslucent) == 0u
-        || p.replace != 0u) {
-        fragColour = vec4(0.0);
-        return;
-    }
 #endif
 
     // The stipple's 50%, premultiplied for the pass's over blend.
+#ifdef SM2_SOLID
+    const float coverage = 1.0;
+#else
     const float coverage = ((p.flags & kFlagBlended) != 0u) ? 0.5 : 1.0;
+#endif
 
+#ifndef SM2_PLAIN
     if ((p.flags & kFlagTextured) != 0u && p.replace != 0u) {
         fragColour = vec4(sampleReplacement(p, texelUV, texelDx, texelDy) * coverage, coverage);
         return;
     }
+#endif
 
     if ((p.flags & kFlagDirect) != 0u) {
         const vec3 direct = vec3(float(p.colour & 0xffu), float((p.colour >> 8) & 0xffu),
@@ -636,13 +687,18 @@ void main()
         return;
 #endif
 
+#ifdef SM2_SOLID
+        const bool translucent = false;
+#else
         const bool translucent = (p.flags & kFlagTranslucent) != 0u;
+#endif
 
         ivec2 texel = sampleMipChain(p, u, v, mml, level, maxLevel, translucent);
 
         // Opt-in anisotropic filtering: average extra taps of the same mip chain
         // along the axis of greatest screen-space stretch. Quality 0 keeps the
         // single tap above, bit-exact; LOD selection is unchanged.
+#ifndef SM2_PLAIN
         if (pc.textureQuality > 1u) {
             const vec2 du = texelDx * 32.0;
             const vec2 dv = texelDy * 32.0;
@@ -666,6 +722,7 @@ void main()
                 texel = sum / n;
             }
         }
+#endif
 
         // Translucency is an alpha test, not a blend: this hardware cannot mix two
         // colours in one pixel. Discarding rather than writing is also what leaves
@@ -674,10 +731,6 @@ void main()
         if (translucent && texel.y < kAlphaThreshold) {
             DISCARD;
         }
-#ifdef SM2_ALPHA_PREPASS
-        fragColour = vec4(0.0);
-        return;
-#endif
 
         // The filtered texel has eight bits but the tone curve has 128 entries, so
         // its low bit is dropped. Six bits of shade come out, and the clamp is

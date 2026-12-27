@@ -11,7 +11,7 @@ Mali-G52): `armeabi-v7a`, `SM2_ARCADE1UP`, and profile-guided with
 
 The profile is what keeps the games at full speed on the cabinet (Daytona USA
 about 74 fps unthrottled in a race with it, 57 without, against 57.5 needed).
-It is recorded on all five games, so each game's code is optimised as hot. It
+It is recorded on seven of the games, so each game's code is optimised as hot. It
 goes stale as the code changes (clang then ignores the functions it no longer
 matches, and those run slower than with no profile), so record a new one after
 any change to code that runs every frame:
@@ -39,6 +39,17 @@ $NDK/toolchains/llvm/prebuilt/*/bin/llvm-profdata merge \
     -weighted-input=2,daytona_race.profraw -weighted-input=1,daytona_attract.profraw \
     -weighted-input=2,srallyc.profraw -weighted-input=2,indy500.profraw \
     -weighted-input=2,stcc.profraw -weighted-input=2,vr.profraw -o keisho.profdata
+```
+
+A change that touches only some functions needs only the games that run them:
+merge the new recordings into the old profile, which keeps its data for
+everything unchanged. Super GT 24h and Over Rev were added that way (100 s of
+each one's demo, with Daytona USA and STCC for the changed 3D code):
+
+```sh
+llvm-profdata merge -weighted-input=1,keisho.profdata \
+    -weighted-input=2,overrev.profraw -weighted-input=2,sgt24h.profraw \
+    -weighted-input=2,daytona.profraw -weighted-input=2,stcc.profraw -o new.profdata
 ```
 
 ## Game settings (free play, USA, difficulty)

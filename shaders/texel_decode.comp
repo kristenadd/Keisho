@@ -41,8 +41,16 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 /// Both texture sheets, back to back, as polygon.frag sees them.
 layout(std430, set = 0, binding = 0) readonly buffer Sheets { uint uSheet[]; };
 
+#if defined(SM2_TARGET_GL) && defined(SM2_ARCADE1UP)
+// The cabinet's layout: a pixel holds a pair of texels with their right and
+// lower neighbours, so polygon.frag's bilinear filter takes one fetch, not
+// four. 512x2048 per sheet: two texels across, one row down. From bit 0, the
+// texels at x, x+1 and x+2 of this row; from bit 16, those of the next.
+layout(set = 0, binding = 1, r32ui) writeonly uniform highp uimage2DArray uDecoded;
+#else
 /// One pixel per 2x2-texel container: 512x1024 per sheet, one layer per sheet.
 layout(set = 0, binding = 1, rgba8ui) writeonly uniform uimage2DArray uDecoded;
+#endif
 
 /// Words in one sheet, matching polygon.frag's kSheetWords.
 const uint kSheetWords = 0x40000u;
@@ -50,6 +58,36 @@ const uint kSheetWords = 0x40000u;
 const uint kContainersX = 512u;
 const uint kContainersY = 1024u;
 
+#if defined(SM2_TARGET_GL) && defined(SM2_ARCADE1UP)
+/// The two texels of container column `cx` on stored row `y`: the byte with
+/// the even one in its high nibble.
+uint texelPair(uint layer, uint cx, uint y)
+{
+    uint offset = (y >> 1) * kContainersX + cx;
+    uint word   = uSheet[layer * kSheetWords + (offset >> 1)];
+    return (word >> (((offset & 1u) << 4) + ((y & 1u) == 0u ? 8u : 0u))) & 0xffu;
+}
+
+/// Three texels of a stored row, the first in the low nibble. The logical
+/// sheet's right half is the stored bottom half, so the last column's right
+/// neighbour is there.
+uint texelRow(uint layer, uint cx, uint y)
+{
+    uint here = texelPair(layer, cx, y);
+    uint next = (cx + 1u < kContainersX) ? texelPair(layer, cx + 1u, y)
+                                         : texelPair(layer, 0u, y ^ 1024u);
+    return (here >> 4) | ((here & 0xfu) << 4) | ((next >> 4) << 8);
+}
+
+void main()
+{
+    uint cx    = gl_GlobalInvocationID.x;  // 0..511
+    uint y     = gl_GlobalInvocationID.y;  // 0..2047
+    uint layer = gl_GlobalInvocationID.z;
+    uint cell  = texelRow(layer, cx, y) | (texelRow(layer, cx, (y + 1u) & 2047u) << 16);
+    imageStore(uDecoded, ivec3(int(cx), int(y), int(layer)), uvec4(cell));
+}
+#else
 void main()
 {
     const uint cx    = gl_GlobalInvocationID.x;  // 0..511
@@ -82,3 +120,4 @@ void main()
 
     imageStore(uDecoded, ivec3(int(cx), int(cy), int(layer)), nibbles);
 }
+#endif

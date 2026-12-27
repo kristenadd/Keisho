@@ -25,6 +25,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace sm2::hw {
@@ -111,9 +112,10 @@ private:
     u32 m_polygon_program = 0;
     u32 m_polygon_program_early = 0;  ///< early-fragment-tests variant
 #ifdef SM2_ARCADE1UP
-    /// polygon.frag stopped at the alpha test (SM2_ALPHA_PREPASS), for the
-    /// depth-ordered fill mask (draw_polygons). Zero on GL 4.1.
-    u32 m_polygon_program_prepass = 0;
+    /// polygon.frag cut down for runs that never discard and for those that
+    /// may (SM2_SOLID, SM2_PLAIN), when no texture enhancement is on.
+    u32 m_polygon_program_solid = 0;
+    u32 m_polygon_program_alpha = 0;
 #endif
     u32 m_polygon_push_ubo = 0;  ///< backing buffer for polygon.vert's Push block
     u32 m_vao = 0;
@@ -165,13 +167,25 @@ private:
         std::atomic<bool>                        blend{false};
         std::atomic<bool>                        depth_ordered{false};  ///< runs grouped (draw_depth_ordered)
         bool                                     warned = false;  ///< worker-only
+        std::mutex                               holes_mutex;
+        std::shared_ptr<const render::TexelHoles> holes;  ///< the latest sheets' (holes_mutex)
+        render::SolidTextures                    solid;   ///< worker-only
     };
     std::shared_ptr<Pretriangulated> m_pre = std::make_shared<Pretriangulated>();
     bool m_upload_pending = false;
     std::vector<u32> m_texture_words;  ///< both sheets, copied before the next frame starts
     bool             m_texture_upload_pending = false;
+    u64              m_holes_generation = 0;  ///< the sheets last given to m_pre->holes
+    u32              m_texture_age      = 0;  ///< frames drawn since the sheets last changed
+    void refresh_holes();
     void upload_geometry();
     void draw_depth_ordered();
+    /// The fill mask is the depth buffer (draw_depth_ordered). Not on GL 4.1,
+    /// which has neither cabinet program.
+    [[nodiscard]] bool depth_ordered() const
+    {
+        return m_polygon_program_solid != 0 && m_polygon_program_alpha != 0;
+    }
 #endif
 
     // -- custom textures ---------------------------------------------------

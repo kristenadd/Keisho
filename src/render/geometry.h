@@ -22,7 +22,9 @@
 #include "core/types.h"
 #include "render/backend.h"
 
+#include <memory>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace sm2::hw {
@@ -133,6 +135,12 @@ struct Batch {
     /// Part of the blended pass: after every other batch, farthest first,
     /// depth-tested against the draw order instead of the fill mask.
     bool        blended       = false;
+#ifdef SM2_ARCADE1UP
+    /// Every polygon in the run can discard by its header, but its texture had
+    /// no transparent texel in the sheets of TriangulatedFrame::holes_generation:
+    /// with those sheets the run may be drawn as an early one.
+    bool        solid         = false;
+#endif
 };
 
 /// One frame's worth of triangulated geometry, ready for a backend to upload.
@@ -149,7 +157,50 @@ struct TriangulatedFrame {
     /// Untextured translucent polygons, which draw nothing. Many of them would
     /// suggest the path selection is being read wrongly.
     u32 blank_polygons = 0;
+
+#ifdef SM2_ARCADE1UP
+    /// The texture generation the solid runs hold for (zero: there are none),
+    /// and the polygons in them.
+    u64              holes_generation = 0;
+    std::vector<u32> solid_polygons;
+#endif
 };
+
+#ifdef SM2_ARCADE1UP
+/// Where the texture sheets hold a transparent texel (intensity 15), one bit
+/// per 2x2 texel container of texel_decode.comp's layout.
+struct TexelHoles {
+    static constexpr u32 kColumns = 512;   ///< containers across a stored sheet
+    static constexpr u32 kRows    = 1024;  ///< and down
+
+    u64              generation = 0;  ///< the texture generation it was built from
+    std::vector<u32> bits;
+
+    /// `words` holds both sheets, one after the other.
+    void build(std::span<const u32> words, u64 texture_generation);
+
+    /// Whether any texel of a rectangle may be transparent. The corner is a
+    /// logical sheet position, folded as polygon.frag's fetchTexel() does.
+    [[nodiscard]] bool any(u32 sheet, u32 x, u32 y, u32 width, u32 height) const;
+};
+
+/// Answers "can this polygon's alpha test ever discard?", remembering each
+/// texture until the sheets change. For one thread.
+class SolidTextures {
+public:
+    void use(std::shared_ptr<const TexelHoles> holes);
+    [[nodiscard]] u64 generation() const { return m_holes ? m_holes->generation : 0; }
+    /// True if no texel the shader could filter for `params` is transparent, at
+    /// any view depth from `near` to `far`: those choose the mipmap levels.
+    [[nodiscard]] bool solid(const PolyParams& params, float near, float far);
+
+private:
+    std::shared_ptr<const TexelHoles> m_holes;
+    std::unordered_map<u64, bool>     m_known;
+    u64                               m_last_key   = ~u64{0};
+    bool                              m_last_solid = false;
+};
+#endif
 
 /// Room for far more geometry than the hardware could draw in a frame.
 constexpr u32 kMaxVertices = 1 << 17;
@@ -187,12 +238,14 @@ constexpr u32 kMaxPolygons = 1 << 15;
 #ifdef SM2_ARCADE1UP
 /// triangulate() of a given list, with the 3D palette from `polygon_palette`
 /// (a copy of Model2Video's 1024 polygon entries) and no texture replacement:
-/// safe off the emulation thread.
+/// safe off the emulation thread. With `solid`, polygons whose texture cannot
+/// discard go to runs of their own (Batch::solid).
 [[nodiscard]] TriangulatedFrame triangulate_list(const hw::RenderList& list,
                                                  std::span<const u16>  polygon_palette,
                                                  bool*                 warned,
                                                  bool                  blend_translucency,
-                                                 bool                  depth_ordered);
+                                                 bool                  depth_ordered,
+                                                 SolidTextures*        solid);
 #endif
 
 /// A backend-neutral rectangle in window pixels: a Vulkan `VkViewport`'s twin.
