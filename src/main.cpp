@@ -59,6 +59,9 @@
 #include "osd/vision.h"
 #include "osd/touch_gamepad.h"
 #include "osd/window.h"
+#ifdef SM2_ARCADE1UP
+#  include "osd/wheel_shake.h"
+#endif
 #include "render/backend.h"
 #include "render/model3/soft_backend.h"
 #include "render/model3/texture_dump.h"
@@ -268,6 +271,9 @@ struct Options {
     /// <difficulty>/ as its NVRAM folder, the test-menu settings saved for
     /// that difficulty (see android/arcade1up/README.md).
     std::string difficulty;
+
+    /// --wheel-feedback: how hard the cabinet's wheel motor buzzes.
+    sm2::osd::WheelShake wheel_shake;
 #endif
 
     /// Write one line per frame recording what the geometry engine produced, for
@@ -394,6 +400,8 @@ void print_usage()
 #ifdef SM2_ARCADE1UP
         "      --difficulty <name>  Run the launched game on its saved settings for\n"
         "                      that difficulty: <config dir>/settings/<game>/<name>/\n"
+        "      --wheel-feedback <s>  The cabinet's wheel motor: off, weak, normal\n"
+        "                      (default) or strong\n"
 #endif
         "      --render-scale <n>  Internal 3D render scale, 1..8 (default 1 =\n"
         "                      native, 8 = ~4K). GPU backends only; native under\n"
@@ -597,6 +605,11 @@ void print_usage()
                 return false;
             }
             out->difficulty = argv[++index];
+        } else if (std::strcmp(arg, "--wheel-feedback") == 0) {
+            if (index + 1 >= argc || !out->wheel_shake.set_strength(argv[++index])) {
+                SM2_ERROR("--wheel-feedback requires off, weak, normal or strong");
+                return false;
+            }
 #endif
         } else if (std::strcmp(arg, "--coin-at") == 0) {
             if (index + 1 >= argc) {
@@ -3429,6 +3442,24 @@ int main(int argc, char** argv)
                 input.set_sinden_border(options.config.sinden_border);
                 const auto drive_writes = machine_any->take_drive_board_writes();
                 input.update_drive_board(loaded->game, drive_writes.view());
+#ifdef SM2_ARCADE1UP
+                if (osd::WheelShake& shake = options.wheel_shake; shake.enabled()) {
+                    for (const u8 value : drive_writes.view()) {
+                        shake.command(loaded->game.drive_protocol, value);
+                    }
+                    if (machine_iface != nullptr) {
+                        shake.speed(machine_iface->race_speed());
+                    }
+                    [[maybe_unused]] const float strength = shake.frame();
+#if defined(__ANDROID__)
+                    static bool shaking = false;
+                    if (strength > 0.01f || shaking) {
+                        osd::android_wheel_shake(strength);
+                        shaking = strength > 0.01f;
+                    }
+#endif
+                }
+#endif
                 outputs.update(machine_any->lamp_latch(), drive_writes.view(),
                                machine_iface ? osd::Outputs::RamView{machine_iface->work_ram()}
                                : machine_m3  ? osd::Outputs::RamView{machine_m3->ram(), 0, true}
@@ -4089,6 +4120,7 @@ int main(int argc, char** argv)
 #ifdef SM2_ARCADE1UP
                 emulate_ahead.wait();
                 frame_ahead = false;
+                options.wheel_shake.reset();
 #endif
                 return_to_picker_requested = false;
                 async_soft.forget_machine();

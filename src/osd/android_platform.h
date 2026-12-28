@@ -26,4 +26,10 @@ namespace sm2::osd {
 
 void android_request_storage_access();
 
+#ifdef SM2_ARCADE1UP
+/// The cabinet's wheel motor (KeishoActivity.wheelShake): 0..1. Call every
+/// frame while it is on: it stops by itself half a second after the last call.
+void android_wheel_shake(float strength);
+#endif
+
 }  // namespace sm2::osd

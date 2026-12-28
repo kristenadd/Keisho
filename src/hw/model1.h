@@ -140,6 +140,10 @@ public:
     [[nodiscard]] std::span<const u32> texture_ram(int) const override { return {}; }
     [[nodiscard]] std::span<const u32> buffer_ram() const override { return {}; }
     [[nodiscard]] std::span<const u8>  work_ram() const override { return m_work_ram; }
+#ifdef SM2_ARCADE1UP
+    /// Virtua Racing and Virtua Formula.
+    [[nodiscard]] int race_speed() const override;
+#endif
     [[nodiscard]] u32                  geometry_read_start_address() const override { return 0; }
     [[nodiscard]] bool                 render_test_mode() const override { return false; }
     [[nodiscard]] std::span<const u16> framebuffer(int) const override { return {}; }

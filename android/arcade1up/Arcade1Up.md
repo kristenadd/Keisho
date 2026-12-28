@@ -65,6 +65,34 @@ What the controls do:
 - **Keyboard.** A USB keyboard still works for Keisho's own keys: Esc quits a
   game launched directly, F8 shows the frame rate, F12 takes a screenshot.
 
+## Wheel feedback
+
+The wheel has a motor, but it only buzzes: four strengths and off, with no
+direction. Games' rumble doesn't reach it through Android. `WheelMotor.java`
+talks to it through the cabinet's own control service, as described in the
+RidgeRacer repository's `tools/ForceFeedback/README.md`, where the file is from.
+
+The `rumble` launch extra (`--wheel-feedback`) sets the strength: `off`,
+`weak`, `normal` (when it isn't given) or `strong`. `off` never opens the motor.
+Android turns it off when Keisho leaves the front, and it stops by itself half
+a second after the last frame that asked for it, so a paused game is quiet.
+
+The arcade's motor pulls the wheel round, and a pull held through a bend would
+be one long buzz. `src/osd/wheel_shake.cpp` turns each game's force into jolts:
+how far the force jumps from its own running average, times the strength, with a
+short fade so that a jolt of one frame is felt.
+
+| Game | Where the force comes from |
+|---|---|
+| Daytona USA, INDY 500, STCC, Super GT 24h | The pushes and vibration they send their drive board |
+| Sega Rally | The same, and a buzz while the game chops its torque on and off |
+| Over Rev | The same, and jumps in where its spring pulls the wheel to |
+| Virtua Racing, Virtua Formula | Crashes only, from a sudden drop in the car's speed: Virtua Racing rocks the wheel even in its menus, and Virtua Formula sends nothing |
+
+Every game is quiet in its demo and menus. Over Rev only sends forces with
+HARDWARE TYPE at SEGA STCC, in its test menu's FOUNDATIONAL SETTING, so its
+settings files have that.
+
 ## Games and their settings
 
 The cabinet holds six Model 2 racers, and Virtua Racing and Virtua
@@ -119,6 +147,7 @@ adb shell am start -n io.github.keisho_emu.keisho/.KeishoActivity \
 |---|---|
 | `game` | The set name: `daytona`, `srallyc`, `indy500`, `stcc`, `sgt24h`, `overrev`, `vr`, `vformula`. Keisho finds the archive in its ROM folder. |
 | `difficulty` | Optional. A folder in `settings/<game>/`: `easy`, `normal`, `hard`, `hardest`, `veryeasy` for Indy 500, or `veryhard` for Over Rev (which has no `hardest`). Case, spaces and `_` are ignored, so `Very Easy` works. |
+| `rumble` | Optional. The wheel feedback: `off`, `weak`, `normal` (the default) or `strong`. |
 | `rom` | Instead of `game`: a path to the archive. |
 | `arguments` | Optional. More command-line options, in one string. |
 

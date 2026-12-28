@@ -202,4 +202,35 @@ void android_request_storage_access()
     env->DeleteLocalRef(activity);
 }
 
+#ifdef SM2_ARCADE1UP
+void android_wheel_shake(float strength)
+{
+    // The activity outlives this thread, so both are looked up once.
+    static jobject   activity = nullptr;
+    static jmethodID shake    = nullptr;
+    static bool      ready    = false;
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    if (env == nullptr) {
+        return;
+    }
+    if (!ready) {
+        ready = true;
+        if (auto local = static_cast<jobject>(SDL_GetAndroidActivity()); local != nullptr) {
+            jclass cls = env->GetObjectClass(local);
+            shake      = env->GetMethodID(cls, "wheelShake", "(F)V");
+            if (shake != nullptr) {
+                activity = env->NewGlobalRef(local);
+            } else {
+                env->ExceptionClear();
+            }
+            env->DeleteLocalRef(cls);
+            env->DeleteLocalRef(local);
+        }
+    }
+    if (activity != nullptr) {
+        env->CallVoidMethod(activity, shake, static_cast<jfloat>(strength));
+    }
+}
+#endif
+
 }  // namespace sm2::osd

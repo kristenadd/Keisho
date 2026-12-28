@@ -27,6 +27,9 @@ import java.util.List;
 public class KeishoActivity extends SDLActivity {
     private static final int REQ_LEGACY_STORAGE = 1001;
 
+    /** The Arcade1Up cabinet's wheel motor; null in other builds. */
+    private WheelMotor wheelMotor;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -34,6 +37,10 @@ public class KeishoActivity extends SDLActivity {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
         super.onCreate(savedInstanceState);
+        if (BuildConfig.ARCADE1UP) {
+            wheelMotor = new WheelMotor(this);
+            wheelMotor.minIntervalMs = 100; // at 300 a jolt that grows is over before its peak is sent
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             List<String> needed = new ArrayList<>();
@@ -47,6 +54,33 @@ public class KeishoActivity extends SDLActivity {
             if (!needed.isEmpty()) {
                 requestPermissions(needed.toArray(new String[0]), REQ_LEGACY_STORAGE);
             }
+        }
+    }
+
+    // The motor is the game's only while it is in front, and off otherwise.
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (wheelMotor != null) {
+            String wanted = getIntent() != null ? getIntent().getStringExtra("rumble") : null;
+            if (!"off".equals(wanted) && !"0".equals(wanted)) {
+                wheelMotor.open();
+            }
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (wheelMotor != null) {
+            wheelMotor.close();
+        }
+        super.onPause();
+    }
+
+    /** 0 to 1, from the game, every frame it is not 0 (android_wheel_shake()). */
+    public void wheelShake(float strength) {
+        if (wheelMotor != null) {
+            wheelMotor.setForce(strength);
         }
     }
 
@@ -136,6 +170,12 @@ public class KeishoActivity extends SDLActivity {
             if (difficulty != null && !difficulty.trim().isEmpty()) {
                 args.add("--difficulty");
                 args.add(difficulty.trim());
+            }
+            // "rumble": the wheel feedback, named as the cabinet's other games name it.
+            String rumble = intent.getStringExtra("rumble");
+            if (rumble != null && rumble.matches("off|0|weak|normal|strong")) {
+                args.add("--wheel-feedback");
+                args.add(rumble);
             }
         }
 

@@ -135,6 +135,12 @@ public:
     /// The host CPU's work RAM, for state comparison against MAME's own.
     [[nodiscard]] virtual std::span<const u8> work_ram() const = 0;
 
+#ifdef SM2_ARCADE1UP
+    /// The player's speed in km/h, for the wheel feedback of a game whose drive
+    /// board bytes say nothing of a crash; negative outside a race or unknown.
+    [[nodiscard]] virtual int race_speed() const { return -1; }
+#endif
+
     /// Byte offset in the display list where the geometry engine starts each
     /// frame. Needed to walk the buffer the way the engine does.
     [[nodiscard]] virtual u32 geometry_read_start_address() const = 0;

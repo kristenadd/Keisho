@@ -843,6 +843,22 @@ void Model1::lamp_output_w(u8 value)
     record_lamp_latch(value);
 }
 
+#ifdef SM2_ARCADE1UP
+int Model1::race_speed() const
+{
+    if (m_game.name != "vr" && m_game.name != "vformula") {
+        return -1;
+    }
+    // Found by comparing RAM with the speed on screen; the same in both sets.
+    constexpr usize kSpeed = 0x0d14;    // RAMA: km/h
+    constexpr usize kState = 0x1122;    // RAMB: $10 from the start to the result
+    const auto word = [](const std::vector<u8>& ram, usize at) {
+        return ram[at] | ram[at + 1] << 8;
+    };
+    return word(m_work_ram, kState) == 0x10 ? word(m_nvram, kSpeed) : -1;
+}
+#endif
+
 void Model1::r360_w(u8 value)
 {
     // Command group B is the game state; the base answers with a status, or with
